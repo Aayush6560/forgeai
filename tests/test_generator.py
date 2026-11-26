@@ -1,0 +1,550 @@
+"""Offline tests for agent generation and deterministic tool gating."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+import forgeai.runner as runner_module
+from forgeai.generator import (
+    BASELINE_RULES,
+    PARTIAL_TOPIC_RULE,
+    generate_agent,
+    load_agent,
+    save_agent,
+)
+from forgeai.llm import FakeLLM
+from forgeai.runner import AgentRunner
+from forgeai.schemas import (
+    Brief,
+    DocInventoryItem,
+    Requirements,
+    TopicGround,
+)
+
+
+def section_responses() -> list[dict[str, object]]:
+    """Return valid scripted outputs for generated system sections and name."""
+    return [
+        {"role": "A document-grounded policy assistant."},
+        {"tone": "Clear, respectful, and concise."},
+        {
+            "refusal_template": (
+                "The documents do not cover this; please contact HR for guidance."
+            )
+        },
+        {"rules": ["Keep answers concise and relevant to the requested topic."]},
+        {"name": "shore-leave-assistant"},
+    ]
+
+
+def make_requirements(
+    must_answer: list[str],
+    *,
+    scope: str = "Answer questions using the provided documents.",
+) -> Requirements:
+    """Create reusable requirements for generator tests."""
+    return Requirements(
+        scope=scope,
+        audience="Shore staff",
+        tone="Clear and respectful",
+        must_answer=must_answer,
+        must_refuse=["Unsupported policy topics"],
+    )
+
+
+def test_hr_policy_agent_rejects_all_tools_and_keeps_baseline_first() -> None:
+    """Document-only HR requirements do not enable irrelevant tools."""
+    brief = Brief(text="Answer leave policy questions for shore staff.")
+    requirements = make_requirements(
+        ["annual leave policy"],
+        scope="Answer questions about annual leave and travel policies.",
+    )
+    inventory = [
+        DocInventoryItem(
+            path="leave.md",
+            type="md",
+            n_chars=250,
+            summary="Annual leave rules.",
+        ),
+        DocInventoryItem(
+            path="travel.pdf",
+            type="pdf",
+            n_chars=900,
+            summary="Travel policy details.",
+        ),
+    ]
+
+    agent = generate_agent(
+        brief,
+        requirements,
+        [
+            TopicGround(
+                topic="annual leave policy",
+                status="SUPPORTED",
+                best_score=0.9,
+                evidence_quote="Employees receive annual leave.",
+                chunk_id="leave.md#1",
+            )
+        ],
+        inventory,
+        "data/hr",
+        FakeLLM(section_responses()),
+    )
+
+    assert agent.tools == []
+    assert {tool.name for tool in agent.rejected_tools} == {
+        "csv_lookup",
+        "calculator",
+        "current_date",
+        "http_api",
+    }
+    assert all("Rejected by evidence gate" in tool.why for tool in agent.rejected_tools)
+    assert agent.system_prompt.rules[: len(BASELINE_RULES)] == BASELINE_RULES
+    assert agent.system_prompt.must_refuse == requirements.must_refuse
+    assert agent.retrieval.chunk_size == 400
+    assert agent.retrieval.chunk_overlap == 60
+    assert agent.retrieval.top_k == 4
+    assert agent.model
+    assert agent.version == 1
+
+
+def test_csv_and_calculator_requirements_attach_only_necessary_tools() -> None:
+    """Tabular cost requirements attach CSV lookup and calculator, not HTTP."""
+    brief = Brief(
+        text=(
+            "Find total spare-part costs from prices and quantities in the supplied "
+            "files."
+        )
+    )
+    requirements = make_requirements(
+        ["total spare-part cost", "spare-part prices and quantities"],
+        scope="Calculate total spare-part costs from the supplied data.",
+    )
+    inventory = [
+        DocInventoryItem(
+            path="spares.csv",
+            type="csv",
+            n_chars=200,
+            summary="Spare part descriptions, prices, and quantities.",
+        )
+    ]
+    responses = [
+        *section_responses(),
+        {
+            "necessary": True,
+            "requirement_quote": "prices and quantities",
+            "rationale": "The data is stored in the supplied CSV.",
+        },
+        {
+            "necessary": True,
+            "requirement_quote": "total spare-part costs",
+            "rationale": "The agent must calculate totals from the listed values.",
+        },
+    ]
+
+    agent = generate_agent(
+        brief,
+        requirements,
+        [],
+        inventory,
+        "data/spares",
+        FakeLLM(responses),
+    )
+
+    assert [tool.name for tool in agent.tools] == ["csv_lookup", "calculator"]
+    assert all(tool.why for tool in agent.tools + agent.rejected_tools)
+    assert {tool.name for tool in agent.rejected_tools} == {
+        "current_date",
+        "http_api",
+    }
+    assert all("Rejected by evidence gate" in tool.why for tool in agent.rejected_tools)
+    assert agent.retrieval.chunk_size == 100
+    assert agent.retrieval.chunk_overlap == 0
+    assert agent.retrieval.top_k == 5
+
+
+def test_unverifiable_necessity_quote_rejects_tool() -> None:
+    """A necessity claim without an exact source quote is rejected."""
+    responses = [
+        *section_responses(),
+        {
+            "necessary": True,
+            "requirement_quote": "The inventory contains priced spare parts.",
+            "rationale": "The tool would be useful.",
+        },
+        {
+            "necessary": False,
+            "requirement_quote": "",
+            "rationale": "No computation is required.",
+        },
+    ]
+    brief = Brief(text="Find total cost for spare parts in the CSV.")
+    requirements = make_requirements(["total cost"])
+    inventory = [
+        DocInventoryItem(
+            path="parts.csv",
+            type="csv",
+            n_chars=100,
+            summary="Parts and prices.",
+        )
+    ]
+
+    agent = generate_agent(
+        brief,
+        requirements,
+        [],
+        inventory,
+        "data",
+        FakeLLM(responses),
+    )
+
+    assert agent.tools == []
+    csv_result = next(tool for tool in agent.rejected_tools if tool.name == "csv_lookup")
+    assert "did not quote text found" in csv_result.why
+
+
+def test_llm_failure_still_returns_valid_agent_and_save_yaml(tmp_path: Path) -> None:
+    """Section failures use safe defaults and the agent remains serializable."""
+    agent = generate_agent(
+        Brief(text="Answer questions about policy."),
+        make_requirements(["policy questions"]),
+        [],
+        [],
+        "data/policies",
+        FakeLLM([]),
+        name=None,
+    )
+
+    assert agent.name == "shore-staff-assistant"
+    assert agent.system_prompt.role
+    assert agent.system_prompt.tone == "Clear and respectful"
+    assert len(agent.system_prompt.rules) == len(BASELINE_RULES)
+    assert agent.retrieval.chunk_size == 400
+    output = tmp_path / "agent.yaml"
+    save_agent(agent, output)
+    assert output.is_file()
+    assert "version: 1" in output.read_text(encoding="utf-8")
+
+
+def test_refusal_retries_topic_word_with_a_generic_template() -> None:
+    """A banned topic token causes one retry with explicit banned terms."""
+    responses = section_responses()
+    responses[2] = {
+        "refusal_template": "The documents do not cover bonus information."
+    }
+    responses.insert(
+        3,
+        {
+            "refusal_template": (
+                "I can't answer that from the available documents. "
+                "Please contact HR."
+            )
+        },
+    )
+    requirements = Requirements(
+        scope="Answer HR policy questions.",
+        audience="Staff",
+        tone="Neutral",
+        must_answer=["leave policy"],
+        must_refuse=["bonus amount"],
+    )
+    llm = FakeLLM(responses)
+
+    agent = generate_agent(
+        Brief(text="Answer leave policy questions and refuse bonus amount questions."),
+        requirements,
+        [],
+        [],
+        "data/hr",
+        llm,
+    )
+
+    assert "bonus" not in agent.system_prompt.refusal_template.casefold()
+    refusal_calls = [
+        call
+        for call in llm.calls
+        if isinstance(call.get("messages"), list)
+        and "Write one polite, generic refusal"
+        in str(call["messages"][0].get("content", ""))
+    ]
+    assert len(refusal_calls) == 2
+    assert "previous refusal was rejected" in str(
+        refusal_calls[1]["messages"][0]["content"]
+    )
+    assert "bonus" in str(refusal_calls[1]["messages"][0]["content"])
+
+
+def test_generic_refusal_passes_without_retry() -> None:
+    """A topic-neutral refusal remains valid without an unnecessary retry."""
+    responses = section_responses()
+    responses[2] = {
+        "refusal_template": (
+            "I can't answer that from the available documents. Please contact HR."
+        )
+    }
+    llm = FakeLLM(responses)
+
+    agent = generate_agent(
+        Brief(text="Answer leave questions."),
+        Requirements(
+            scope="HR policy support.",
+            audience="Staff",
+            tone="Clear",
+            must_answer=["leave policy"],
+            must_refuse=["bonus amount"],
+        ),
+        [],
+        [],
+        "data/hr",
+        llm,
+    )
+
+    assert "available documents" in agent.system_prompt.refusal_template
+    refusal_calls = [
+        call
+        for call in llm.calls
+        if isinstance(call.get("messages"), list)
+        and "Write one polite, generic refusal"
+        in str(call["messages"][0].get("content", ""))
+    ]
+    assert len(refusal_calls) == 1
+
+
+def test_refusal_over_forty_words_is_retried() -> None:
+    """The length guard still rejects an otherwise topic-neutral refusal."""
+    responses = section_responses()
+    responses[2] = {"refusal_template": " ".join(["Please"] * 41)}
+    responses.insert(
+        3,
+        {"refusal_template": "I can't answer that from the available documents."},
+    )
+
+    agent = generate_agent(
+        Brief(text="Answer leave questions."),
+        make_requirements(["leave policy"]),
+        [],
+        [],
+        "data/hr",
+        FakeLLM(responses),
+    )
+
+    assert agent.system_prompt.refusal_template == (
+        "I can't answer that from the available documents."
+    )
+
+
+def test_refusal_rejects_document_heading_name() -> None:
+    """A template that names a document heading gets regenerated."""
+    responses = section_responses()
+    responses[2] = {
+        "refusal_template": "The travel benefits are not covered by the materials."
+    }
+    responses.insert(
+        3,
+        {"refusal_template": "I can't answer that from the available documents."},
+    )
+
+    agent = generate_agent(
+        Brief(text="Answer leave questions."),
+        Requirements(
+            scope="Policy support.",
+            audience="Staff",
+            tone="Clear",
+            must_answer=["leave policy"],
+            must_refuse=["legal advice"],
+        ),
+        [],
+        [
+            DocInventoryItem(
+                path="guide.md",
+                type="md",
+                n_chars=100,
+                summary="Travel details.",
+                headings=["Travel Benefits"],
+            )
+        ],
+        "data/hr",
+        FakeLLM(responses),
+    )
+
+    assert "travel benefits" not in agent.system_prompt.refusal_template.casefold()
+
+
+def test_two_rejected_refusals_use_deterministic_fallback() -> None:
+    """A second invalid template falls back to the standard HR refusal."""
+    responses = section_responses()
+    responses[2] = {
+        "refusal_template": "The documents do not cover bonus information."
+    }
+    responses.insert(
+        3,
+        {"refusal_template": "I cannot provide amounts from these sources."},
+    )
+
+    agent = generate_agent(
+        Brief(text="Answer HR policy questions."),
+        Requirements(
+            scope="HR policy support.",
+            audience="Staff",
+            tone="Clear",
+            must_answer=["leave policy"],
+            must_refuse=["bonus amount"],
+        ),
+        [],
+        [],
+        "data/hr",
+        FakeLLM(responses),
+    )
+
+    assert agent.system_prompt.refusal_template.startswith(
+        "I can't answer that from the available documents."
+    )
+    assert "contact HR" in agent.system_prompt.refusal_template
+
+
+def test_name_with_must_refuse_topic_uses_audience_fallback() -> None:
+    """A name containing a prohibited topic word is replaced by audience name."""
+    agent = generate_agent(
+        Brief(text="Answer policy questions."),
+        Requirements(
+            scope="HR policy support.",
+            audience="Shore Staff",
+            tone="Clear",
+            must_answer=["leave policy"],
+            must_refuse=["bonus amount"],
+        ),
+        [],
+        [],
+        "data/hr",
+        FakeLLM(section_responses()),
+        name="Bonus Helper",
+    )
+
+    assert agent.name == "shore-staff-assistant"
+
+
+def test_partial_baseline_is_conditional_and_tone_rule_is_filtered() -> None:
+    """PARTIAL instructions are conditional and supplementary tone repeats drop."""
+    responses = section_responses()
+    responses[1] = {"tone": "Informative and helpful."}
+    responses[3] = {
+        "rules": [
+            "Maintain an informative tone.",
+            "State which source supports each answer.",
+        ]
+    }
+
+    agent = generate_agent(
+        Brief(text="Answer questions about leave."),
+        make_requirements(["leave policy"]),
+        [
+            TopicGround(
+                topic="leave policy",
+                status="PARTIAL",
+                best_score=0.6,
+                evidence_quote="Some leave details.",
+                chunk_id="leave#1",
+            )
+        ],
+        [],
+        "data/policies",
+        FakeLLM(responses),
+    )
+
+    assert agent.system_prompt.rules[: len(BASELINE_RULES)] == BASELINE_RULES
+    assert agent.system_prompt.rules[len(BASELINE_RULES)] == PARTIAL_TOPIC_RULE
+    assert "Maintain an informative tone." not in agent.system_prompt.rules
+    assert agent.system_prompt.rules[-1] == "State which source supports each answer."
+
+
+def test_name_is_normalized_to_short_kebab_case() -> None:
+    """Generated names obey the word-count and length bounds."""
+    agent = generate_agent(
+        Brief(text="Answer leave questions for shore staff."),
+        make_requirements(["leave policy"]),
+        [],
+        [],
+        "data/hr",
+        FakeLLM(section_responses()),
+    )
+
+    assert agent.name == "shore-leave-assistant"
+    assert len(agent.name) <= 30
+    assert 2 <= len(agent.name.split("-")) <= 4
+
+
+def test_saved_doc_path_resolves_from_yaml_when_loaded_elsewhere(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Saved relative paths resolve from the agent YAML, independent of cwd."""
+    docs_path = tmp_path / "project" / "documents"
+    docs_path.mkdir(parents=True)
+    (docs_path / "policy.md").write_text("Leave is supported.", encoding="utf-8")
+    yaml_dir = tmp_path / "project" / "agents"
+    yaml_dir.mkdir()
+    output = yaml_dir / "agent.yaml"
+    agent = generate_agent(
+        Brief(text="Answer leave questions."),
+        make_requirements(["leave policy"]),
+        [],
+        [],
+        docs_path,
+        FakeLLM([]),
+        name="Leave Agent",
+    )
+
+    save_agent(agent, output)
+
+    serialized = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert serialized["doc_path"] == "../documents"
+    other_cwd = tmp_path / "elsewhere"
+    other_cwd.mkdir()
+    conflicting_docs = other_cwd / "documents"
+    conflicting_docs.mkdir()
+    monkeypatch.chdir(other_cwd)
+    monkeypatch.setattr(runner_module, "CACHE_DIR", other_cwd / "cache")
+    loaded = load_agent(output)
+    runner = AgentRunner(
+        loaded,
+        FakeLLM([]),
+        agent_yaml_path=output,
+    )
+
+    assert Path(loaded.doc_path) == docs_path.resolve()
+    assert runner.docs_path == docs_path.resolve()
+    assert len(runner.documents) == 1
+
+
+def test_doc_path_falls_back_to_cwd_when_yaml_relative_path_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing YAML-relative path is resolved from the current directory."""
+    yaml_dir = tmp_path / "agents"
+    yaml_dir.mkdir()
+    cwd = tmp_path / "workspace"
+    cwd.mkdir()
+    docs_path = cwd / "docs"
+    docs_path.mkdir()
+    (docs_path / "policy.md").write_text("Policy details.", encoding="utf-8")
+    output = yaml_dir / "agent.yaml"
+    agent = generate_agent(
+        Brief(text="Answer policy questions."),
+        make_requirements(["policy"]),
+        [],
+        [],
+        docs_path,
+        FakeLLM([]),
+        name="Policy Agent",
+    )
+    save_agent(agent, output)
+    serialized = yaml.safe_load(output.read_text(encoding="utf-8"))
+    serialized["doc_path"] = "docs"
+    output.write_text(yaml.safe_dump(serialized), encoding="utf-8")
+    monkeypatch.chdir(cwd)
+
+    loaded = load_agent(output)
+
+    assert Path(loaded.doc_path) == docs_path.resolve()

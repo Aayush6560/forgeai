@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from forgeai.config import CACHE_DIR, EMBED_MODEL
+from forgeai.generator import resolve_doc_path
 from forgeai.ingest import Chunk, HybridIndex, ScoredChunk, chunk_documents, load_folder
 from forgeai.llm import LLMBadOutput, LLM, load_prompt
 from forgeai.schemas import AgentAnswer, AgentDef, AgentResponse
@@ -23,11 +24,15 @@ class AgentRunner:
         agent_def: AgentDef,
         llm: LLM,
         docs_path: str | None = None,
+        agent_yaml_path: str | Path | None = None,
     ) -> None:
         """Load documents and reuse a content-addressed index where possible."""
         self.agent_def = agent_def
         self.llm = llm
-        self.docs_path = Path(docs_path or agent_def.doc_path).resolve()
+        self.docs_path = resolve_doc_path(
+            docs_path or agent_def.doc_path,
+            agent_yaml_path if docs_path is None else None,
+        )
         self.documents = []
         self.chunks: list[Chunk] = []
         self.last_retrieved: list[ScoredChunk] = []

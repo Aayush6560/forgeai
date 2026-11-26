@@ -7,9 +7,9 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import Prompt
 
+from forgeai.generator import load_agent
 from forgeai.llm import LLM
 from forgeai.runner import AgentRunner
-from forgeai.schemas import AgentDef, load_yaml
 
 app = typer.Typer(help="Build and run grounded LLM agents.")
 console = Console()
@@ -28,7 +28,7 @@ def chat(
 ) -> None:
     """Start an interactive chat with an agent YAML definition."""
     try:
-        agent_def = load_yaml(agent_yaml, AgentDef)
+        agent_def = load_agent(agent_yaml)
     except Exception as error:
         console.print(f"[red]Could not load agent definition:[/] {error}")
         raise typer.Exit(code=1) from error
@@ -39,6 +39,7 @@ def chat(
                 agent_def,
                 llm,
                 docs_path=str(docs) if docs is not None else None,
+                agent_yaml_path=agent_yaml,
             )
             console.print(
                 Panel(
