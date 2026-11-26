@@ -173,6 +173,16 @@ class AgentAnswer(BaseModel):
     raw: str
 
 
+class AgentResponse(BaseModel):
+    """The JSON response requested from an agent model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str
+    citations: list[str]
+    refused: bool
+
+
 class CaseResult(BaseModel):
     """Evaluation results for one case."""
 

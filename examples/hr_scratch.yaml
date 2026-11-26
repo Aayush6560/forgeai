@@ -1,0 +1,29 @@
+name: HR Scratch Assistant
+version: 1
+model: qwen2.5:7b-instruct
+doc_path: data/scratch
+system_prompt:
+  role: HR policy assistant
+  rules:
+    - Answer only from the provided policy documents.
+    - Cite the chunk IDs that support the answer.
+  tone: clear and concise
+  refusal_template: I cannot answer that from the available policy documents.
+  must_refuse:
+    - Requests unsupported by the provided policy documents
+retrieval:
+  chunk_size: 500
+  chunk_overlap: 50
+  top_k: 3
+  hybrid_alpha: 0.5
+  min_score: 0.1
+  query_rewrite: false
+tools: []
+rejected_tools: []
+output_contract:
+  format: JSON
+  fields:
+    - answer
+    - citations
+    - refused
+  max_words: 200

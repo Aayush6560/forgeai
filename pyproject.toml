@@ -25,6 +25,9 @@ dependencies = [
     "pytest-asyncio",
 ]
 
+[project.scripts]
+forge = "forgeai.cli:app"
+
 [tool.setuptools.packages.find]
 include = ["forgeai*"]
 

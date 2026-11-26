@@ -122,6 +122,60 @@ def test_chat_sends_json_schema_in_ollama_format_field(tmp_path: Path) -> None:
     assert request_payloads[0]["format"] == Answer.model_json_schema()
 
 
+def test_chat_sends_tools_and_returns_tool_calls(tmp_path: Path) -> None:
+    """Tool-enabled chat forwards function definitions and preserves calls."""
+    request_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        request_payloads.append(json.loads(request.read()))
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": "calculator",
+                                "arguments": {"expression": "2 + 2"},
+                            }
+                        }
+                    ],
+                },
+                "prompt_eval_count": 1,
+                "eval_count": 1,
+                "total_duration": 1_000_000,
+            },
+            request=request,
+        )
+
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "calculator",
+                "description": "Evaluate arithmetic.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"expression": {"type": "string"}},
+                    "required": ["expression"],
+                },
+            },
+        }
+    ]
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        llm = LLM(cache_dir=tmp_path, client=client)
+        result = llm.chat(
+            [{"role": "user", "content": "Calculate 2 + 2"}],
+            tools=tools,
+        )
+
+    assert request_payloads[0]["tools"] == tools
+    assert isinstance(result, dict)
+    assert result["tool_calls"][0]["function"]["name"] == "calculator"
+
+
 def test_embed_cache_is_per_text_and_preserves_input_order(tmp_path: Path) -> None:
     """Only uncached texts are requested and output order follows the input."""
     requested_inputs: list[list[str]] = []
