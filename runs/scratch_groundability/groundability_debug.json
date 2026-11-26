@@ -1,0 +1,62 @@
+[
+  {
+    "topic": "bonus amount",
+    "chunk_id": "policy.md#2",
+    "relevance": 0.5625129610187005,
+    "supported": false,
+    "partial": false,
+    "quote": "",
+    "quote_passed": false,
+    "failure_reason": "Model returned an empty quote."
+  },
+  {
+    "topic": "bonus amount",
+    "chunk_id": "policy.md#1",
+    "relevance": 0.5551766295542037,
+    "supported": false,
+    "partial": false,
+    "quote": "",
+    "quote_passed": false,
+    "failure_reason": "Model returned an empty quote."
+  },
+  {
+    "topic": "leave policy",
+    "chunk_id": "policy.md#1",
+    "relevance": 0.7942283913357256,
+    "supported": true,
+    "partial": false,
+    "quote": "Employees receive 24 days of paid annual leave.",
+    "quote_passed": true,
+    "failure_reason": ""
+  },
+  {
+    "topic": "leave policy",
+    "chunk_id": "policy.md#2",
+    "relevance": 0.6576630436478753,
+    "supported": false,
+    "partial": false,
+    "quote": "",
+    "quote_passed": false,
+    "failure_reason": "Model returned an empty quote."
+  },
+  {
+    "topic": "travel policy",
+    "chunk_id": "policy.md#2",
+    "relevance": 0.7848692081170565,
+    "supported": true,
+    "partial": false,
+    "quote": "Flights over 6 hours may be booked in premium economy with manager approval.",
+    "quote_passed": true,
+    "failure_reason": ""
+  },
+  {
+    "topic": "travel policy",
+    "chunk_id": "policy.md#1",
+    "relevance": 0.6018950586574765,
+    "supported": false,
+    "partial": false,
+    "quote": "",
+    "quote_passed": false,
+    "failure_reason": "Model returned an empty quote."
+  }
+]

@@ -18,6 +18,7 @@ from forgeai.schemas import (
     IntakeQuestions,
     QuestionAnswer,
     Requirements,
+    TopicGround,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,11 @@ _GENERIC_DOCUMENT_TERMS = {
 _GENERIC_REFUSAL_TERMS = _GENERIC_DOCUMENT_TERMS | {
     "anything", "covered", "outside", "question", "questions", "request",
     "requests", "topic", "topics", "unsupported",
+}
+_PLACEHOLDER_LIST_ITEMS = {"none", "n/a", "nothing"}
+_GENERIC_SCOPE_TOPIC_TERMS = {
+    "answer", "answers", "general", "hr", "human", "policy", "policies",
+    "question", "questions", "query", "queries", "resource", "resources",
 }
 console = Console()
 IntakeMode = Literal["interactive", "answers_file", "auto"]
@@ -285,7 +291,11 @@ def write_requirements(
     )
 
 
-def save_requirements(req: Requirements, out_dir: str | Path) -> None:
+def save_requirements(
+    req: Requirements,
+    out_dir: str | Path,
+    grounds: list[TopicGround] | None = None,
+) -> None:
     """Save machine-readable JSON and a readable Markdown requirements report."""
     output = Path(out_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -325,6 +335,17 @@ def save_requirements(req: Requirements, out_dir: str | Path) -> None:
                 for item in req.qa
             )
             or "- None"
+        ),
+        "",
+        "## Groundability",
+        (
+            "\n".join(
+                f"- **{ground.topic}** — {ground.status}. "
+                f"Evidence: {ground.evidence_quote or '(none)'}"
+                for ground in grounds
+            )
+            if grounds
+            else "- Not run."
         ),
         "",
     ]
@@ -687,15 +708,28 @@ def _postprocess_requirements(
         [
             item
             for item in requirements.must_answer
-            if "?" not in item and not re.search(r"\b(?:assistant|agent|bot)\b", item, re.I)
+            if not _is_placeholder_list_item(item)
+            and not _is_generic_scope_topic(item, requirements.scope)
+            and "?" not in item
+            and not re.search(r"\b(?:assistant|agent|bot)\b", item, re.I)
         ],
         max_words=MAX_MUST_ANSWER_TOPICS,
     )
     extracted_brief_topics = _deduplicate_topics(
-        _clean_topic_phrases(brief_topics or [])
+        [
+            topic
+            for topic in _clean_topic_phrases(brief_topics or [])
+            if not _is_placeholder_list_item(topic)
+            and not _is_generic_scope_topic(topic, requirements.scope)
+        ]
     )
     extracted_document_topics = _deduplicate_topics(
-        _clean_topic_phrases(document_topics or [])
+        [
+            topic
+            for topic in _clean_topic_phrases(document_topics or [])
+            if not _is_placeholder_list_item(topic)
+            and not _is_generic_scope_topic(topic, requirements.scope)
+        ]
     )
     must_answer: list[str] = []
     for topic in extracted_brief_topics:
@@ -714,7 +748,11 @@ def _postprocess_requirements(
         item
         for item in _clean_list(
             _supported_refusals(
-                requirements.must_refuse,
+                [
+                    item
+                    for item in requirements.must_refuse
+                    if not _is_placeholder_list_item(item)
+                ],
                 brief,
                 requirements.qa,
             ),
@@ -781,6 +819,22 @@ def _supported_refusals(
                 supported.append(item)
                 break
     return supported
+
+
+def _is_placeholder_list_item(item: str) -> bool:
+    """Recognize empty and model-generated placeholder list values."""
+    return not item.strip() or item.strip().casefold() in _PLACEHOLDER_LIST_ITEMS
+
+
+def _is_generic_scope_topic(topic: str, scope: str) -> bool:
+    """Reject the scope itself and generic HR/policy-question catch-all topics."""
+    normalized_topic = " ".join(topic.casefold().split())
+    normalized_scope = " ".join(scope.casefold().split())
+    if normalized_topic == normalized_scope:
+        return True
+    topic_terms = set(re.findall(r"[a-z0-9]+", normalized_topic))
+    specific_terms = topic_terms.difference(_GENERIC_SCOPE_TOPIC_TERMS)
+    return not specific_terms
 
 
 def _answer_from_mapping(

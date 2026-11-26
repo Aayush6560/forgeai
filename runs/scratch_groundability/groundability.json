@@ -1,0 +1,23 @@
+[
+  {
+    "topic": "bonus amount",
+    "status": "UNSUPPORTED",
+    "best_score": 0.5625129610187005,
+    "evidence_quote": "",
+    "chunk_id": ""
+  },
+  {
+    "topic": "leave policy",
+    "status": "SUPPORTED",
+    "best_score": 0.7942283913357256,
+    "evidence_quote": "Employees receive 24 days of paid annual leave.",
+    "chunk_id": "policy.md#1"
+  },
+  {
+    "topic": "travel policy",
+    "status": "SUPPORTED",
+    "best_score": 0.7848692081170565,
+    "evidence_quote": "Flights over 6 hours may be booked in premium economy with manager approval.",
+    "chunk_id": "policy.md#2"
+  }
+]

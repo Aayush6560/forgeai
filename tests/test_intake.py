@@ -13,7 +13,13 @@ from forgeai.intake import (
     write_requirements,
 )
 from forgeai.llm import FakeLLM
-from forgeai.schemas import Brief, DocInventoryItem, QuestionAnswer, Requirements
+from forgeai.schemas import (
+    Brief,
+    DocInventoryItem,
+    QuestionAnswer,
+    Requirements,
+    TopicGround,
+)
 
 
 def make_inventory() -> list[DocInventoryItem]:
@@ -403,6 +409,51 @@ def test_requirements_lists_are_postprocessed() -> None:
     assert qa[0].answer not in requirements.assumptions
 
 
+def test_placeholder_and_generic_scope_topics_are_removed() -> None:
+    """Empty placeholders and generic scope echoes are not retained as topics."""
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="HR policy questions for shore staff",
+            audience="Shore staff",
+            tone="Clear",
+            must_answer=[
+                "",
+                " NONE ",
+                "n/a",
+                "Nothing",
+                "HR policy questions for shore staff",
+                "HR policy questions",
+                "questions",
+                "general questions",
+                "shore staff",
+                "bonus",
+            ],
+            must_refuse=["", "none", "N/A", "nothing", "legal advice"],
+        ),
+        brief=Brief(text="Answer HR policy questions for shore staff about bonuses."),
+    )
+
+    assert requirements.must_answer == ["shore staff", "bonus"]
+    assert requirements.must_refuse == ["legal advice"]
+
+
+def test_extracted_generic_scope_topic_is_not_readded() -> None:
+    """Topic extraction does not bypass generic-topic cleanup."""
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="HR policy questions for shore staff",
+            audience="Shore staff",
+            tone="Clear",
+            must_answer=[],
+        ),
+        brief=Brief(text="Answer HR policy questions for shore staff."),
+        brief_topics=["HR policy questions"],
+        document_topics=["annual leave"],
+    )
+
+    assert requirements.must_answer == ["annual leave"]
+
+
 def test_brief_topics_survive_even_when_documents_do_not_cover_them() -> None:
     """Brief topics omitted by synthesis are restored ahead of document topics."""
     llm = FakeLLM(
@@ -484,6 +535,34 @@ def test_requirements_markdown_contains_assumptions_section(tmp_path: Path) -> N
     assert "## Assumptions" in markdown
     assert "Audience is employees by default." in markdown
     assert "## Open gaps" in markdown
+
+
+def test_requirements_markdown_lists_groundability(tmp_path: Path) -> None:
+    """Groundability evidence is included in the requirements report."""
+    requirements = Requirements(
+        scope="Leave policies",
+        audience="Employees",
+        tone="Clear",
+    )
+
+    save_requirements(
+        requirements,
+        tmp_path,
+        [
+            TopicGround(
+                topic="annual leave",
+                status="SUPPORTED",
+                best_score=0.9,
+                evidence_quote="Employees receive annual leave.",
+                chunk_id="policy.md#1",
+            )
+        ],
+    )
+
+    markdown = (tmp_path / "requirements.md").read_text(encoding="utf-8")
+    assert "## Groundability" in markdown
+    assert "annual leave" in markdown
+    assert "Employees receive annual leave." in markdown
 
 
 def test_llm_failure_returns_minimal_fallback_requirements(
