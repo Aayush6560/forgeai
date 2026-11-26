@@ -34,6 +34,14 @@ class QuestionAnswer(BaseModel):
     assumed: bool
 
 
+class IntakeQuestions(BaseModel):
+    """Ranked clarification questions generated for a user brief."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    questions: list[str]
+
+
 class Requirements(BaseModel):
     """Requirements extracted from a user request."""
 
