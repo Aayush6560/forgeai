@@ -1,1 +1,544 @@
-"""Centralized LLM client and call boundary."""
+"""Centralized Ollama client, prompt loader, and deterministic test double."""
+
+import hashlib
+import json
+import logging
+import os
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TypeVar, cast
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from forgeai.config import CACHE_DIR, EMBED_MODEL, GEN_MODEL, OLLAMA_HOST
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+logger = logging.getLogger(__name__)
+PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
+MAX_SCHEMA_RETRIES = 2
+
+
+class LLMUnavailable(RuntimeError):
+    """Raised when Ollama cannot provide a usable response."""
+
+
+class LLMBadOutput(ValueError):
+    """Raised when the model response fails the requested schema."""
+
+
+class LLM:
+    """Synchronous Ollama client with disk caching and usage accounting."""
+
+    def __init__(
+        self,
+        *,
+        host: str | None = None,
+        cache_dir: str | Path | None = None,
+        timeout: float = 120.0,
+        retries: int = 2,
+        backoff_base: float = 0.5,
+        use_cache: bool = True,
+        client: httpx.Client | None = None,
+    ) -> None:
+        """Create a client; an injected HTTP client is useful for offline tests."""
+        if retries < 0:
+            raise ValueError("retries must be non-negative")
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        if backoff_base < 0:
+            raise ValueError("backoff_base must be non-negative")
+
+        self.host = (host or OLLAMA_HOST).rstrip("/")
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else CACHE_DIR
+        self.timeout = timeout
+        self.retries = retries
+        self.backoff_base = backoff_base
+        self.use_cache = use_cache
+        self._client = client or httpx.Client()
+        self._owns_client = client is None
+        self._usage = {
+            "calls": 0,
+            "cache_hits": 0,
+            "total_prompt_tokens": 0,
+            "total_completion_tokens": 0,
+            "total_latency_ms": 0.0,
+        }
+
+    def close(self) -> None:
+        """Close the internally-created HTTP client."""
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> "LLM":
+        """Allow the client to be used as a context manager."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Close owned network resources on context exit."""
+        self.close()
+
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        model: str | None = None,
+        schema: type[ModelT] | None = None,
+        temperature: float = 0.0,
+        seed: int = 42,
+    ) -> str | ModelT:
+        """Send a chat request, optionally validating the response as a model."""
+        selected_model = model or GEN_MODEL
+        cache_path = self._chat_cache_path(
+            messages, selected_model, schema, temperature, seed
+        )
+        if self.use_cache:
+            cached = self._read_cache(cache_path)
+            content = cached.get("content") if cached is not None else None
+            if isinstance(content, str):
+                if schema is None:
+                    self._record_usage(calls=1, cache_hits=1)
+                    return content
+                try:
+                    parsed = schema.model_validate_json(content)
+                except ValidationError:
+                    logger.warning("Ignoring invalid cached response for %s", selected_model)
+                else:
+                    self._record_usage(calls=1, cache_hits=1)
+                    return cast(ModelT, parsed)
+
+        current_messages = [dict(message) for message in messages]
+        prompt_tokens = 0
+        completion_tokens = 0
+        server_latency_ms = 0.0
+        has_server_latency = False
+        call_started = time.perf_counter()
+        try:
+            for attempt in range(MAX_SCHEMA_RETRIES + 1):
+                content, usage = self._request_chat(
+                    current_messages,
+                    selected_model,
+                    schema,
+                    temperature,
+                    seed,
+                )
+                prompt_tokens += int(usage.get("prompt_tokens", 0))
+                completion_tokens += int(usage.get("completion_tokens", 0))
+                if "latency_ms" in usage:
+                    server_latency_ms += float(usage["latency_ms"])
+                    has_server_latency = True
+
+                if schema is None:
+                    result: str | ModelT = content
+                    break
+
+                try:
+                    result = cast(ModelT, schema.model_validate_json(content))
+                except ValidationError as error:
+                    if attempt == MAX_SCHEMA_RETRIES:
+                        raise LLMBadOutput(
+                            f"Model output failed {schema.__name__} validation "
+                            f"after {attempt + 1} attempts: {error}"
+                        ) from error
+                    current_messages.extend(
+                        [
+                            {"role": "assistant", "content": content},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "The previous response failed schema validation. "
+                                    f"Validation error: {error}. Return only valid JSON "
+                                    "matching the requested schema."
+                                ),
+                            },
+                        ]
+                    )
+                else:
+                    break
+
+            if self.use_cache:
+                self._write_cache(cache_path, {"content": content})
+            return result
+        finally:
+            latency_ms = (
+                server_latency_ms
+                if has_server_latency
+                else (time.perf_counter() - call_started) * 1000
+            )
+            self._record_usage(
+                calls=1,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                latency_ms=latency_ms,
+            )
+
+    def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        """Create embeddings, caching each text separately on disk."""
+        selected_model = model or EMBED_MODEL
+        call_started = time.perf_counter()
+        cache_hits = 0
+        latency_ms = 0.0
+        has_server_latency = False
+        try:
+            embeddings_by_text: dict[str, list[float]] = {}
+            missing: list[str] = []
+            for text in texts:
+                if text in embeddings_by_text:
+                    continue
+                cache_path = self._embedding_cache_path(selected_model, text)
+                cached = self._read_cache(cache_path) if self.use_cache else None
+                vector = cached.get("embedding") if cached is not None else None
+                if self._is_embedding(vector):
+                    embeddings_by_text[text] = [float(value) for value in vector]
+                    cache_hits += 1
+                elif text not in missing:
+                    missing.append(text)
+
+            if missing:
+                new_embeddings, latency_ms = self._request_embed(missing, selected_model)
+                has_server_latency = True
+                for text, vector in zip(missing, new_embeddings):
+                    embeddings_by_text[text] = vector
+                    if self.use_cache:
+                        self._write_cache(
+                            self._embedding_cache_path(selected_model, text),
+                            {"embedding": vector},
+                        )
+
+            return [embeddings_by_text[text] for text in texts]
+        finally:
+            total_latency = (
+                latency_ms
+                if has_server_latency
+                else (time.perf_counter() - call_started) * 1000
+                if cache_hits == 0
+                else 0.0
+            )
+            self._record_usage(
+                calls=1,
+                cache_hits=cache_hits,
+                latency_ms=total_latency,
+            )
+
+    def usage_summary(self) -> dict[str, int | float]:
+        """Return cumulative token, latency, call, and cache-hit totals."""
+        return dict(self._usage)
+
+    def _request_chat(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        schema: type[BaseModel] | None,
+        temperature: float,
+        seed: int,
+    ) -> tuple[str, dict[str, int | float]]:
+        """Perform one Ollama chat request and return its text and usage."""
+        payload: dict[str, object] = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "options": {"temperature": temperature, "seed": seed},
+        }
+        if schema is not None:
+            payload["format"] = schema.model_json_schema()
+
+        started = time.perf_counter()
+        response = self._post("/api/chat", payload)
+        response_data = self._response_json(response)
+        message = response_data.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise LLMUnavailable("Ollama returned a chat response without message.content")
+
+        duration_ns = response_data.get("total_duration")
+        latency_ms = (
+            float(duration_ns) / 1_000_000
+            if isinstance(duration_ns, (int, float))
+            else (time.perf_counter() - started) * 1000
+        )
+        usage: dict[str, int | float] = {
+            "prompt_tokens": self._nonnegative_int(response_data.get("prompt_eval_count")),
+            "completion_tokens": self._nonnegative_int(response_data.get("eval_count")),
+            "latency_ms": latency_ms,
+        }
+        return content, usage
+
+    def _request_embed(
+        self, texts: list[str], model: str
+    ) -> tuple[list[list[float]], float]:
+        """Perform one Ollama embedding request."""
+        started = time.perf_counter()
+        response = self._post("/api/embed", {"model": model, "input": texts})
+        response_data = self._response_json(response)
+        raw_embeddings = response_data.get("embeddings")
+        if (
+            not isinstance(raw_embeddings, list)
+            or len(raw_embeddings) != len(texts)
+            or any(not self._is_embedding(vector) for vector in raw_embeddings)
+        ):
+            raise LLMUnavailable("Ollama returned an invalid embedding response")
+
+        duration_ns = response_data.get("total_duration")
+        latency_ms = (
+            float(duration_ns) / 1_000_000
+            if isinstance(duration_ns, (int, float))
+            else (time.perf_counter() - started) * 1000
+        )
+        vectors = [
+            [float(value) for value in vector]
+            for vector in raw_embeddings
+            if isinstance(vector, list)
+        ]
+        return vectors, latency_ms
+
+    def _post(self, endpoint: str, payload: dict[str, object]) -> httpx.Response:
+        """Post JSON to Ollama, retrying transient connection failures."""
+        for attempt in range(self.retries + 1):
+            try:
+                response = self._client.post(
+                    f"{self.host}{endpoint}",
+                    json=payload,
+                    timeout=self.timeout,
+                )
+                response.raise_for_status()
+                return response
+            except httpx.RequestError as error:
+                if attempt < self.retries:
+                    time.sleep(self.backoff_base * (2**attempt))
+                    continue
+                raise LLMUnavailable(
+                    f"Could not connect to Ollama at {self.host}: {error}"
+                ) from error
+            except httpx.HTTPStatusError as error:
+                raise LLMUnavailable(
+                    f"Ollama returned HTTP {error.response.status_code}: "
+                    f"{error.response.text}"
+                ) from error
+        raise LLMUnavailable(f"Could not connect to Ollama at {self.host}")
+
+    @staticmethod
+    def _response_json(response: httpx.Response) -> dict[str, object]:
+        """Decode an Ollama JSON response or report a clear availability error."""
+        try:
+            data = response.json()
+        except ValueError as error:
+            raise LLMUnavailable("Ollama returned invalid JSON") from error
+        if not isinstance(data, dict):
+            raise LLMUnavailable("Ollama returned a non-object JSON response")
+        return cast(dict[str, object], data)
+
+    def _chat_cache_path(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        schema: type[BaseModel] | None,
+        temperature: float,
+        seed: int,
+    ) -> Path:
+        """Build a cache path from every input that affects a chat response."""
+        key = {
+            "model": model,
+            "messages": messages,
+            "schema": schema.model_json_schema() if schema is not None else None,
+            "temperature": temperature,
+            "seed": seed,
+        }
+        return self.cache_dir / "chat" / f"{self._digest(key)}.json"
+
+    def _embedding_cache_path(self, model: str, text: str) -> Path:
+        """Build a distinct cache path for one model and one text."""
+        return self.cache_dir / "embeddings" / f"{self._digest([model, text])}.json"
+
+    @staticmethod
+    def _digest(value: object) -> str:
+        """Hash a stable JSON representation for cache-key material."""
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _is_embedding(value: object) -> bool:
+        """Return whether a value has the shape of one numeric embedding."""
+        return isinstance(value, list) and all(
+            isinstance(item, (int, float)) for item in value
+        )
+
+    @staticmethod
+    def _nonnegative_int(value: object) -> int:
+        """Read a non-negative integer from optional Ollama usage metadata."""
+        return value if isinstance(value, int) and value >= 0 else 0
+
+    @staticmethod
+    def _read_cache(path: Path) -> dict[str, object] | None:
+        """Read a cache entry, ignoring malformed JSON with a warning."""
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("Ignoring malformed LLM cache entry at %s", path)
+            return None
+        return cast(dict[str, object], value) if isinstance(value, dict) else None
+
+    @staticmethod
+    def _write_cache(path: Path, value: dict[str, object]) -> None:
+        """Write a cache entry atomically to avoid partial files."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        temporary_path.write_text(
+            json.dumps(value, ensure_ascii=False, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        os.replace(temporary_path, path)
+
+    def _record_usage(
+        self,
+        *,
+        calls: int = 0,
+        cache_hits: int = 0,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        latency_ms: float = 0.0,
+    ) -> None:
+        """Add one call's usage to the cumulative summary."""
+        self._usage["calls"] += calls
+        self._usage["cache_hits"] += cache_hits
+        self._usage["total_prompt_tokens"] += prompt_tokens
+        self._usage["total_completion_tokens"] += completion_tokens
+        self._usage["total_latency_ms"] += latency_ms
+
+
+class FakeLLM(LLM):
+    """Scripted LLM test double that never performs network requests."""
+
+    def __init__(
+        self,
+        responses: Sequence[str | dict[str, object]]
+        | Callable[
+            [
+                list[dict[str, str]],
+                str,
+                type[BaseModel] | None,
+                float,
+                int,
+            ],
+            str | dict[str, object],
+        ],
+        *,
+        use_cache: bool = False,
+        cache_dir: str | Path | None = None,
+    ) -> None:
+        """Create a fake from scripted values or a call-aware response function."""
+        super().__init__(cache_dir=cache_dir, use_cache=use_cache)
+        self._responses = list(responses) if not callable(responses) else None
+        self._response_factory = responses if callable(responses) else None
+        self.calls: list[dict[str, object]] = []
+
+    def _request_chat(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        schema: type[BaseModel] | None,
+        temperature: float,
+        seed: int,
+    ) -> tuple[str, dict[str, int | float]]:
+        """Return the next scripted chat value and record the attempted call."""
+        self.calls.append(
+            {
+                "messages": [dict(message) for message in messages],
+                "model": model,
+                "schema": schema,
+                "temperature": temperature,
+                "seed": seed,
+            }
+        )
+        if self._response_factory is not None:
+            response = self._response_factory(messages, model, schema, temperature, seed)
+        elif self._responses:
+            response = self._responses.pop(0)
+        else:
+            raise LLMUnavailable("FakeLLM has no scripted response remaining")
+        content = (
+            json.dumps(response, ensure_ascii=False)
+            if isinstance(response, dict)
+            else response
+        )
+        return content, {"prompt_tokens": 0, "completion_tokens": 0, "latency_ms": 0.0}
+
+    def _request_embed(
+        self, texts: list[str], model: str
+    ) -> tuple[list[list[float]], float]:
+        """Return deterministic vectors without contacting Ollama."""
+        self.calls.append({"operation": "embed", "texts": list(texts), "model": model})
+        return [[0.0] for _ in texts], 0.0
+
+
+def preflight(
+    models: list[str],
+    *,
+    host: str | None = None,
+    timeout: float = 10.0,
+    client: httpx.Client | None = None,
+) -> list[str]:
+    """Return reachability and missing-model problems for the Ollama service."""
+    selected_host = (host or OLLAMA_HOST).rstrip("/")
+    owned_client = client is None
+    http_client = client or httpx.Client(timeout=timeout)
+    try:
+        try:
+            response = http_client.get(
+                f"{selected_host}/api/tags",
+                timeout=timeout,
+            )
+            response.raise_for_status()
+        except httpx.RequestError as error:
+            return [f"Ollama is unreachable at {selected_host}: {error}"]
+        except httpx.HTTPStatusError as error:
+            return [
+                f"Ollama is unreachable at {selected_host}: "
+                f"HTTP {error.response.status_code}"
+            ]
+
+        try:
+            data = response.json()
+        except ValueError:
+            return ["Ollama returned invalid JSON from /api/tags"]
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            return ["Ollama returned an invalid /api/tags response"]
+        installed = {
+            _normalize_model_name(item.get("name"))
+            for item in data["models"]
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        }
+        return [
+            f"Model '{model}' is not installed in Ollama"
+            for model in models
+            if _normalize_model_name(model) not in installed
+        ]
+    finally:
+        if owned_client:
+            http_client.close()
+
+
+def _normalize_model_name(model: str) -> str:
+    """Treat an untagged Ollama model name as an explicit latest tag."""
+    return model if ":" in model else f"{model}:latest"
+
+
+def load_prompt(name: str, **variables: object) -> str:
+    """Load a Markdown prompt template and substitute its named variables."""
+    if Path(name).name != name or name in {".", ".."}:
+        raise ValueError("Prompt name must be a simple file name without a path")
+    prompt_path = PROMPTS_DIR / f"{name}.md"
+    if not prompt_path.is_file():
+        raise FileNotFoundError(f"Prompt template not found: {prompt_path}")
+    template = prompt_path.read_text(encoding="utf-8")
+    try:
+        return template.format(**variables)
+    except KeyError as error:
+        missing = str(error.args[0])
+        raise ValueError(
+            f"Missing variable '{missing}' required by prompt '{name}'"
+        ) from error
