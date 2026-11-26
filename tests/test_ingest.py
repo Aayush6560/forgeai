@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import pandas as pd
+import pytest
 from pypdf import PdfWriter
 
 from forgeai.ingest import (
@@ -28,6 +29,17 @@ class DeterministicFakeLLM(FakeLLM):
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
         self.embedding_batches.append(list(texts))
         return [_hashed_embedding(text) for text in texts]
+
+
+class ControlledEmbeddingLLM(FakeLLM):
+    """Fake model returning explicitly assigned vectors for relevance tests."""
+
+    def __init__(self, vectors: dict[str, list[float]]) -> None:
+        super().__init__(lambda messages, model, schema, temperature, seed: "unused")
+        self.vectors = vectors
+
+    def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        return [self.vectors[text] for text in texts]
 
 
 def _hashed_embedding(text: str, dimensions: int = 128) -> list[float]:
@@ -235,7 +247,7 @@ def test_index_save_load_reuses_embeddings(tmp_path: Path) -> None:
 
 
 def test_search_min_score_filters_low_ranked_results() -> None:
-    """A minimum score excludes weaker reciprocal-rank results."""
+    """A minimum score excludes results below the absolute relevance threshold."""
     chunks = [
         Chunk(id=f"doc-{i}#1", doc=f"doc-{i}", text=text, metadata={})
         for i, text in enumerate(
@@ -245,11 +257,175 @@ def test_search_min_score_filters_low_ranked_results() -> None:
     ]
     index = HybridIndex(chunks, DeterministicFakeLLM(), hybrid_alpha=0.0)
 
-    results = index.search("ZX-400", top_k=3, min_score=0.75)
+    results = index.search("ZX-400", top_k=3, min_score=0.05)
 
     assert len(results) == 1
     assert results[0].chunk.id == "doc-1#1"
+    assert results[0].relevance == 0.05
     assert 0.0 <= results[0].score <= 1.0
+    assert 0.0 <= results[0].dense_sim <= 1.0
+    assert isinstance(results[0].bm25_raw, float)
+
+
+def _controlled_relevance_index() -> HybridIndex:
+    """Build an index where relevance and unrelated query vectors are distinct."""
+    chunks = [
+        Chunk(
+            id="leave-policy#1",
+            doc="leave-policy",
+            text="Annual vacation days policy.",
+            metadata={},
+        ),
+        Chunk(
+            id="weather#1",
+            doc="weather",
+            text="Weather forecast conditions.",
+            metadata={},
+        ),
+        Chunk(
+            id="travel#1",
+            doc="travel",
+            text="Premium economy travel guidance.",
+            metadata={},
+        ),
+    ]
+    llm = ControlledEmbeddingLLM(
+        {
+            "Annual vacation days policy.": [1.0, 0.0, 0.0],
+            "Weather forecast conditions.": [0.0, 0.0, 1.0],
+            "Premium economy travel guidance.": [0.0, 0.0, 0.0],
+            "how many vacation days do I get?": [0.8, 0.6, 0.0],
+            "what is the capital of France?": [0.0, 1.0, 0.0],
+        }
+    )
+    return HybridIndex(chunks, llm, hybrid_alpha=1.0)
+
+
+def test_unrelated_query_has_lower_absolute_relevance() -> None:
+    """Relevance reflects absolute query/chunk similarity, not result-set rank."""
+    index = _controlled_relevance_index()
+    relevant = index.search("how many vacation days do I get?", top_k=3)
+    unrelated = index.search("what is the capital of France?", top_k=3)
+
+    assert max(result.relevance for result in relevant) >= 0.8
+    assert max(result.relevance for result in unrelated) < 0.2
+
+
+def test_min_score_removes_results_for_unrelated_query() -> None:
+    """The relevance threshold removes chunks with weak absolute similarity."""
+    index = _controlled_relevance_index()
+
+    assert index.search(
+        "what is the capital of France?",
+        top_k=3,
+        min_score=0.2,
+    ) == []
+
+
+def test_top_result_relevance_is_not_forced_to_one() -> None:
+    """The top-ranked match retains its cosine-derived, sub-one relevance."""
+    results = _controlled_relevance_index().search(
+        "how many vacation days do I get?",
+        top_k=3,
+    )
+
+    assert results[0].chunk.id == "leave-policy#1"
+    assert results[0].dense_sim == 0.8
+    assert results[0].relevance == pytest.approx(0.85)
+    assert results[0].relevance < 1.0
+
+
+def test_premium_economy_has_positive_bm25_in_two_chunk_corpus() -> None:
+    """Positive IDF keeps exact lexical matches useful in tiny corpora."""
+    chunks = [
+        Chunk(
+            id="travel#1",
+            doc="travel",
+            text="Premium economy seats require approval.",
+            metadata={},
+        ),
+        Chunk(
+            id="leave#1",
+            doc="leave",
+            text="Annual vacation days are paid.",
+            metadata={},
+        ),
+    ]
+    llm = ControlledEmbeddingLLM(
+        {
+            "Premium economy seats require approval.": [1.0, 0.0],
+            "Annual vacation days are paid.": [0.0, 1.0],
+            "PREMIUM, economy!": [1.0, 0.0],
+        }
+    )
+    index = HybridIndex(chunks, llm, hybrid_alpha=0.0)
+
+    results = index.search("PREMIUM, economy!", top_k=2)
+
+    assert results[0].chunk.id == "travel#1"
+    assert results[0].bm25_raw > 0.0
+
+
+def test_query_without_matching_terms_gets_no_relevance_bonus() -> None:
+    """Dense relevance is unchanged when there are no exact lexical terms."""
+    chunks = [
+        Chunk(
+            id="leave#1",
+            doc="leave",
+            text="Annual vacation policy.",
+            metadata={},
+        ),
+        Chunk(
+            id="travel#1",
+            doc="travel",
+            text="Premium economy flights.",
+            metadata={},
+        ),
+    ]
+    llm = ControlledEmbeddingLLM(
+        {
+            "Annual vacation policy.": [0.615, 0.7887, 0.0],
+            "Premium economy flights.": [0.0, 0.0, 1.0],
+            "capital of France": [1.0, 0.0, 0.0],
+        }
+    )
+    index = HybridIndex(chunks, llm)
+
+    result = index.search("capital of France", top_k=2)[0]
+
+    assert 0.6 < result.dense_sim < 0.63
+    assert result.relevance == result.dense_sim
+
+
+def test_stopword_only_overlap_gets_no_relevance_bonus() -> None:
+    """Shared English stopwords do not trigger the lexical relevance bonus."""
+    chunks = [
+        Chunk(
+            id="leave#1",
+            doc="leave",
+            text="How do you get there?",
+            metadata={},
+        ),
+        Chunk(
+            id="travel#1",
+            doc="travel",
+            text="Premium economy flights.",
+            metadata={},
+        ),
+    ]
+    llm = ControlledEmbeddingLLM(
+        {
+            "How do you get there?": [0.615, 0.7887, 0.0],
+            "Premium economy flights.": [0.0, 0.0, 1.0],
+            "how do I get?": [1.0, 0.0, 0.0],
+        }
+    )
+    index = HybridIndex(chunks, llm)
+
+    result = index.search("how do I get?", top_k=2)[0]
+
+    assert 0.6 < result.dense_sim < 0.63
+    assert result.relevance == result.dense_sim
 
 
 def test_empty_hybrid_index_returns_no_results() -> None:
