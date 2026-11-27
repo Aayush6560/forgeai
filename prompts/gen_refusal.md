@@ -3,6 +3,8 @@ requests, unsupported questions, and topics the assistant must refuse. Do not
 name or describe any specific must-refuse topic. State that the available
 documents do not cover the requested information and suggest the next step
 described by the requirements. Do not invent a policy or contact.
+Do not use square brackets, braces, angle brackets, the phrase "specific topic",
+or X/Y placeholders.
 
 Do not use any of these banned topic words or phrases:
 {banned_words}

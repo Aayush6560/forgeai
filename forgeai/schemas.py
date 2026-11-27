@@ -63,6 +63,7 @@ class TopicGround(BaseModel):
     topic: str
     status: Literal["SUPPORTED", "PARTIAL", "UNSUPPORTED"]
     best_score: float
+    reason: str = ""
     evidence_quote: str = ""
     chunk_id: str = ""
 
@@ -129,6 +130,7 @@ class AgentDef(BaseModel):
     doc_path: str
     system_prompt: SystemPrompt
     retrieval: RetrievalConfig
+    grounding: list[TopicGround] = Field(default_factory=list)
     tools: list[ToolSpec] = Field(default_factory=list)
     rejected_tools: list[ToolSpec] = Field(default_factory=list)
     output_contract: OutputContract

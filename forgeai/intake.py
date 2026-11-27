@@ -113,6 +113,23 @@ _GENERIC_SCOPE_TOPIC_TERMS = {
     "answer", "answers", "general", "hr", "human", "policy", "policies",
     "question", "questions", "query", "queries", "resource", "resources",
 }
+_BRIEF_COVERAGE_GENERIC_TERMS = _GENERIC_DOCUMENT_TERMS | {
+    "answer", "answers", "also", "assistant", "employee", "employees",
+    "get", "gets", "got", "help", "include", "including", "need", "people",
+    "person", "provide", "receive", "received", "receives", "should", "shore",
+    "staff", "tell", "tells", "they", "what", "will", "hr", "human",
+    "question", "questions",
+}
+_BRIEF_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_BRIEF_CLAUSE_SPLIT = re.compile(
+    r"\s+and\s+also\s+|\s*,\s*including\s+|\s+also\s+|;",
+    re.IGNORECASE,
+)
+_EXPLICIT_LIST_MARKER = re.compile(r"\b(?:including|such as)\s+([^.;!?]+)", re.I)
+_AUDIENCE_CUT_MARKER = re.compile(
+    r"\s+(?:seeking|who|that|looking)\b|,",
+    re.IGNORECASE,
+)
 console = Console()
 IntakeMode = Literal["interactive", "answers_file", "auto"]
 
@@ -254,11 +271,19 @@ def write_requirements(
 ) -> Requirements:
     """Synthesize requirements and validate their constrained list fields."""
     bounded_qa = qa[:MAX_QUESTIONS]
-    brief_topics, document_topics = _extract_intake_topics(
-        brief,
-        inventory,
-        llm,
-    )
+    try:
+        brief_topics, document_topics = _extract_intake_topics(
+            brief,
+            inventory,
+            llm,
+        )
+    except Exception as error:
+        logger.warning(
+            "Intake topic extraction failed; applying deterministic brief coverage: %s",
+            error,
+            exc_info=True,
+        )
+        brief_topics, document_topics = [], []
     prompt = load_prompt(
         "requirements_write",
         brief=brief.text,
@@ -288,6 +313,7 @@ def write_requirements(
         brief=brief,
         brief_topics=brief_topics,
         document_topics=document_topics,
+        inventory=inventory,
     )
 
 
@@ -340,7 +366,8 @@ def save_requirements(
         "## Groundability",
         (
             "\n".join(
-                f"- **{ground.topic}** — {ground.status}. "
+                f"- **{ground.topic}** — {ground.status}: "
+                f"{_ground_reason(ground)} "
                 f"Evidence: {ground.evidence_quote or '(none)'}"
                 for ground in grounds
             )
@@ -350,6 +377,18 @@ def save_requirements(
         "",
     ]
     (output / "requirements.md").write_text("\n".join(sections), encoding="utf-8")
+
+
+def _ground_reason(ground: TopicGround) -> str:
+    """Return a one-line rationale for a topic's groundability status."""
+    if ground.reason.strip():
+        return " ".join(ground.reason.split())
+    defaults = {
+        "SUPPORTED": "A retrieved sentence supports this topic.",
+        "PARTIAL": "Retrieved evidence supports only part of this topic.",
+        "UNSUPPORTED": "No retrieved sentence adequately supports this topic.",
+    }
+    return defaults[ground.status]
 
 
 def run_intake(
@@ -375,7 +414,7 @@ def run_intake(
         requirements = write_requirements(brief, inventory, qa, llm)
     except Exception as error:
         logger.exception("Intake failed; creating minimal fallback requirements")
-        requirements = _fallback_requirements(brief, qa, error)
+        requirements = _fallback_requirements(brief, qa, error, inventory)
 
     if out_dir is not None:
         try:
@@ -570,11 +609,14 @@ def _clean_topic_phrases(topics: list[str]) -> list[str]:
 
 
 def _deduplicate_topics(topics: list[str]) -> list[str]:
-    """Keep the first phrase for each overlapping subject."""
+    """Keep distinct phrases without collapsing meaningful compound topics."""
     unique: list[str] = []
+    seen: set[str] = set()
     for topic in topics:
-        if topic and not any(_topic_duplicate(topic, prior) for prior in unique):
+        normalized = " ".join(topic.casefold().split())
+        if topic and normalized not in seen:
             unique.append(topic)
+            seen.add(normalized)
     return unique
 
 
@@ -609,10 +651,273 @@ def _topic_present(topic: str, topics: list[str]) -> bool:
 def _topic_tokens(topic: str) -> set[str]:
     """Return content-bearing tokens for topic overlap checks."""
     return {
-        token
+        _coverage_stem(token)
         for token in re.findall(r"[a-z0-9]+", topic.casefold())
-        if len(token) > 2 and token not in _GENERIC_DOCUMENT_TERMS
+        if len(token) > 2 and token not in _BRIEF_COVERAGE_GENERIC_TERMS
     }
+
+
+def _missing_brief_clause_topics(
+    brief: Brief | None,
+    topics: list[str],
+) -> list[str]:
+    """Extract uncovered noun-phrase clauses from the brief deterministically."""
+    if brief is None:
+        return []
+    known_words = set().union(*(_topic_tokens(topic) for topic in topics)) if topics else set()
+    additions: list[str] = []
+    for sentence in _BRIEF_SENTENCE_SPLIT.split(brief.text):
+        for clause in _BRIEF_CLAUSE_SPLIT.split(sentence):
+            words = [
+                _coverage_stem(token)
+                for token in re.findall(r"[a-z0-9]+", clause.casefold())
+                if len(token) > 2
+                and token not in _BRIEF_COVERAGE_GENERIC_TERMS
+            ]
+            if not words or known_words.intersection(words):
+                continue
+            candidate = " ".join(_longest_content_run(clause)[:6])
+            if candidate and candidate.casefold() not in {
+                item.casefold() for item in additions
+            }:
+                additions.append(candidate)
+                known_words.update(_topic_tokens(candidate))
+    return additions
+
+
+def _explicit_brief_list_topics(brief: Brief | None) -> list[str]:
+    """Extract individual items from explicit brief lists such as 'including X, Y'."""
+    if brief is None:
+        return []
+    topics: list[str] = []
+    for match in _EXPLICIT_LIST_MARKER.finditer(brief.text):
+        list_text = match.group(1)
+        for comma_item in list_text.split(","):
+            item = re.sub(r"^\s*and\s+", "", comma_item, flags=re.IGNORECASE)
+            protected = re.sub(
+                r"\btravel\s+and\s+expenses\b",
+                "travel__and__expenses",
+                item,
+                flags=re.IGNORECASE,
+            )
+            parts = re.split(r"\s+and\s+", protected, flags=re.IGNORECASE)
+            for part in parts:
+                value = part.replace("travel__and__expenses", "travel and expenses")
+                value = " ".join(value.strip(" \t\r\n,;:-").split())
+                if value:
+                    topics.append(value.casefold())
+    return _deduplicate_topics(topics)
+
+
+def _longest_content_run(clause: str) -> list[str]:
+    """Choose the longest consecutive run of meaningful words in one clause."""
+    runs: list[list[str]] = []
+    current: list[str] = []
+    for token in re.findall(r"[a-z0-9]+", clause.casefold()):
+        if len(token) <= 2 or token in _BRIEF_COVERAGE_GENERIC_TERMS:
+            if current:
+                runs.append(current)
+                current = []
+            continue
+        current.append(_coverage_stem(token))
+    if current:
+        runs.append(current)
+    return max(runs, key=len, default=[])
+
+
+def _coverage_stem(token: str) -> str:
+    """Apply conservative plural stemming without corrupting words like bonus."""
+    if token == "bonuses":
+        return "bonus"
+    if token.endswith("ies") and len(token) > 4:
+        return token[:-3] + "y"
+    if token.endswith("s") and len(token) > 3 and not token.endswith(
+        ("is", "ss", "us")
+    ):
+        return token[:-1]
+    return token
+
+
+def _merge_final_topics(
+    brief_topics: list[str],
+    document_topics: list[str],
+    other_topics: list[str],
+    inventory: list[DocInventoryItem],
+) -> list[str]:
+    """Merge topics by priority, retaining brief requests and document coverage."""
+    tiers = [brief_topics, document_topics, other_topics]
+    merged: list[tuple[int, str]] = []
+    for tier, topics in enumerate(tiers):
+        for topic in topics:
+            content = _topic_tokens(topic)
+            if not content and not any(
+                _normalized_title_phrase(topic) == _normalized_title_phrase(label)
+                for item in inventory
+                for label in _document_labels(item)
+            ):
+                continue
+            duplicate_index = next(
+                (
+                    index
+                    for index, (_, prior) in enumerate(merged)
+                    if _topics_should_merge(content, _topic_tokens(prior))
+                ),
+                None,
+            )
+            if duplicate_index is None:
+                merged.append((tier, topic))
+                continue
+
+            prior_tier, prior_topic = merged[duplicate_index]
+            if tier < prior_tier or (
+                tier == prior_tier
+                and _prefer_merged_topic(topic, prior_topic, tier)
+            ):
+                merged[duplicate_index] = (tier, topic)
+
+    merged = _drop_redundant_document_labels(merged, inventory)
+    brief = [topic for tier, topic in merged if tier == 0]
+    documents = [topic for tier, topic in merged if tier == 1]
+    other = [topic for tier, topic in merged if tier == 2]
+
+    mandatory_documents: list[str] = []
+    for item in inventory:
+        if any(_topic_represents_document(topic, item) for topic in brief):
+            continue
+        matching_document = next(
+            (topic for topic in documents if _topic_represents_document(topic, item)),
+            None,
+        )
+        if matching_document is not None:
+            matching = matching_document
+        elif any(_topic_represents_document(topic, item) for topic in other):
+            continue
+        else:
+            matching = _document_topic_label(item)
+            documents.append(matching)
+        if matching not in mandatory_documents:
+            mandatory_documents.append(matching)
+
+    selected = [*brief, *mandatory_documents]
+    for topic in [*documents, *other]:
+        if any(_topic_duplicate(topic, existing) for existing in selected):
+            continue
+        if len(selected) >= MAX_MUST_ANSWER_TOPICS:
+            break
+        selected.append(topic)
+
+    for item in inventory:
+        if any(_topic_represents_document(topic, item) for topic in selected):
+            continue
+        selected.append(_document_topic_label(item))
+    return selected
+
+
+def _prefer_merged_topic(candidate: str, existing: str, tier: int) -> bool:
+    """Keep compound brief requests intact; otherwise prefer a concise phrase."""
+    candidate_words = _topic_tokens(candidate)
+    existing_words = _topic_tokens(existing)
+    if tier == 0:
+        if existing_words < candidate_words:
+            return True
+        if candidate_words < existing_words:
+            return False
+    return _prefer_shorter_topic(candidate, existing)
+
+
+def _drop_redundant_document_labels(
+    topics: list[tuple[int, str]],
+    inventory: list[DocInventoryItem],
+) -> list[tuple[int, str]]:
+    """Drop exact title/heading labels when another topic covers that document."""
+    kept: list[tuple[int, str]] = []
+    for tier, topic in topics:
+        matching_items = [
+            item
+            for item in inventory
+            if any(
+                _normalized_title_phrase(topic) == _normalized_title_phrase(label)
+                for label in _document_labels(item)
+            )
+        ]
+        if tier == 0 or not matching_items:
+            kept.append((tier, topic))
+            continue
+        represented_elsewhere = any(
+            other != topic and _topic_represents_document(other, item)
+            for item in matching_items
+            for _, other in topics
+        )
+        if not represented_elsewhere:
+            kept.append((tier, topic))
+    return kept
+
+
+def _document_labels(item: DocInventoryItem) -> list[str]:
+    """Return a document's readable title and available headings."""
+    path = item.path.replace("\\", "/")
+    title = Path(path).stem.replace("_", " ").replace("-", " ")
+    return [title, *(heading for heading in item.headings if heading.strip())]
+
+
+def _document_topic_label(item: DocInventoryItem) -> str:
+    """Choose a main heading or filename as the document's fallback topic."""
+    headings = [heading.strip() for heading in item.headings if heading.strip()]
+    return headings[0] if headings else _document_labels(item)[0]
+
+
+def _topic_represents_document(topic: str, item: DocInventoryItem) -> bool:
+    """Match a topic to a document title or heading by exact name or content word."""
+    normalized_topic = _normalized_title_phrase(topic)
+    labels = _document_labels(item)
+    if any(normalized_topic == _normalized_title_phrase(label) for label in labels):
+        return True
+    topic_words = _topic_tokens(topic)
+    return bool(
+        topic_words
+        and any(topic_words.intersection(_topic_tokens(label)) for label in labels)
+    )
+
+
+def _is_document_title_topic(topic: str, titles: list[str]) -> bool:
+    """Match topics that are only a source file title or inventory heading."""
+    return any(
+        _normalized_title_phrase(topic) == _normalized_title_phrase(title)
+        for title in titles
+    )
+
+
+def _normalized_title_phrase(value: str) -> str:
+    """Normalize punctuation and separators while preserving every title word."""
+    return " ".join(re.findall(r"[a-z0-9]+", value.casefold()))
+
+
+def _topics_should_merge(left: set[str], right: set[str]) -> bool:
+    """Merge topic sets with Jaccard similarity >= .5 or subset containment."""
+    if not left or not right:
+        return False
+    union = left | right
+    jaccard = len(left & right) / len(union)
+    return jaccard >= 0.5 or left.issubset(right) or right.issubset(left)
+
+
+def _prefer_shorter_topic(candidate: str, existing: str) -> bool:
+    """Prefer fewer content words, then the shorter phrase, preserving ties."""
+    return (len(_topic_tokens(candidate)), len(candidate.split()), len(candidate)) < (
+        len(_topic_tokens(existing)),
+        len(existing.split()),
+        len(existing),
+    )
+
+
+def _normalize_audience(audience: str) -> str:
+    """Trim elaboration and cap the audience to four words."""
+    value = " ".join(audience.split())
+    marker = _AUDIENCE_CUT_MARKER.search(value)
+    if marker:
+        value = value[: marker.start()]
+    value = " ".join(value.strip(" ,").split()[:4])
+    return value or "users"
 
 
 def _format_extracted_topics(
@@ -702,8 +1007,9 @@ def _postprocess_requirements(
     brief: Brief | None = None,
     brief_topics: list[str] | None = None,
     document_topics: list[str] | None = None,
+    inventory: list[DocInventoryItem] | None = None,
 ) -> Requirements:
-    """Enforce compact, unique requirement lists and decision-only assumptions."""
+    """Enforce compact topics, brief coverage, and decision-only assumptions."""
     generated_topics = _clean_list(
         [
             item
@@ -731,18 +1037,59 @@ def _postprocess_requirements(
             and not _is_generic_scope_topic(topic, requirements.scope)
         ]
     )
-    must_answer: list[str] = []
-    for topic in extracted_brief_topics:
-        if not _topic_present(topic, generated_topics):
-            logger.info("Re-adding brief-requested topic omitted by synthesis: %s", topic)
-        if not any(_topic_duplicate(topic, prior) for prior in must_answer):
-            must_answer.append(topic)
-    for topic in extracted_document_topics:
-        if not any(_topic_duplicate(topic, prior) for prior in must_answer):
-            must_answer.append(topic)
-    if not must_answer:
-        must_answer = generated_topics
-    must_answer = must_answer[:MAX_MUST_ANSWER_TOPICS]
+    logger.info(
+        "Intake topics after LLM extraction: brief=%s documents=%s other=%s",
+        extracted_brief_topics,
+        extracted_document_topics,
+        generated_topics,
+    )
+    explicit_list_topics = _explicit_brief_list_topics(brief)
+    topic_sources = [
+        *extracted_brief_topics,
+        *generated_topics,
+        *explicit_list_topics,
+    ]
+    coverage_topics = _missing_brief_clause_topics(brief, topic_sources)
+    if coverage_topics:
+        logger.warning(
+            "Added brief-coverage topics omitted by topic extraction or synthesis: %s",
+            ", ".join(coverage_topics),
+        )
+    brief_priority_topics = _deduplicate_topics(
+        [*extracted_brief_topics, *coverage_topics]
+    )
+    logger.info(
+        "Intake topics after brief coverage: %s",
+        brief_priority_topics,
+    )
+    explicit_list_topics = [
+        topic
+        for topic in explicit_list_topics
+        if not _is_placeholder_list_item(topic)
+        and not _is_generic_scope_topic(topic, requirements.scope)
+    ]
+    brief_priority_topics = _deduplicate_topics(
+        [*brief_priority_topics, *explicit_list_topics]
+    )
+    logger.info(
+        "Intake topics after list parsing: %s",
+        brief_priority_topics,
+    )
+    logger.info(
+        "Re-adding brief-requested topics omitted by synthesis: %s",
+        [
+            topic
+            for topic in brief_priority_topics
+            if not _topic_present(topic, generated_topics)
+        ],
+    )
+    must_answer = _merge_final_topics(
+        brief_priority_topics,
+        extracted_document_topics,
+        generated_topics,
+        inventory or [],
+    )
+    logger.info("Intake topics after merge: %s", must_answer)
 
     must_refuse = [
         item
@@ -772,8 +1119,10 @@ def _postprocess_requirements(
         decisions_only=True,
     )
     open_gaps = _clean_list(requirements.open_gaps)
+    logger.info("Final intake topics: %s", must_answer)
     return requirements.model_copy(
         update={
+            "audience": _normalize_audience(requirements.audience),
             "must_answer": must_answer,
             "must_refuse": must_refuse,
             "assumptions": assumptions,
@@ -876,6 +1225,7 @@ def _fallback_requirements(
     brief: Brief,
     qa: list[QuestionAnswer],
     error: Exception,
+    inventory: list[DocInventoryItem] | None = None,
 ) -> Requirements:
     """Build a minimal deterministic requirements object after an intake failure."""
     return _postprocess_requirements(
@@ -895,4 +1245,5 @@ def _fallback_requirements(
             qa=qa[:MAX_QUESTIONS],
         ),
         brief=brief,
+        inventory=inventory,
     )

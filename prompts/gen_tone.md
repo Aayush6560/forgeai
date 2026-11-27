@@ -1,5 +1,5 @@
-Choose a concise tone description for the assistant that follows the
-requirements. Do not add behavior rules or unsupported facts.
+Choose a tone description of no more than six words. Do not add behavior
+rules, unsupported facts, refused topic names, or groundability status labels.
 
 Brief:
 {brief}

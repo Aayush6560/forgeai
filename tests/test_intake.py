@@ -399,6 +399,7 @@ def test_requirements_lists_are_postprocessed() -> None:
         "Relocation",
         "Onboarding",
         "Training",
+        "Safety",
     ]
     assert all(len(topic.split()) <= 8 for topic in requirements.must_answer)
     assert requirements.must_refuse == ["Legal advice"]
@@ -433,7 +434,7 @@ def test_placeholder_and_generic_scope_topics_are_removed() -> None:
         brief=Brief(text="Answer HR policy questions for shore staff about bonuses."),
     )
 
-    assert requirements.must_answer == ["shore staff", "bonus"]
+    assert requirements.must_answer == ["bonus"]
     assert requirements.must_refuse == ["legal advice"]
 
 
@@ -519,6 +520,247 @@ def test_dropped_brief_topic_is_readded_after_synthesis() -> None:
     assert requirements.must_answer == ["Bonus calculations", "leave"]
 
 
+def test_deterministic_brief_coverage_adds_bonus_omitted_by_llm(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The brief's bonus clause survives omissions from both LLM topic lists."""
+    brief = Brief(
+        text=(
+            "Answer annual leave questions for shore staff. "
+            "It should also tell staff what bonus they will receive."
+        )
+    )
+    llm = FakeLLM(
+        [
+            topic_response([], []),
+            {
+                "scope": "Answer annual leave questions for shore staff.",
+                "audience": "shore staff",
+                "tone": "Clear",
+                "must_answer": ["annual leave"],
+                "must_refuse": [],
+                "assumptions": [],
+                "open_gaps": [],
+            },
+        ]
+    )
+
+    requirements = write_requirements(brief, make_inventory(), [], llm)
+
+    assert "bonus" in requirements.must_answer
+    assert any("bonus" in message for message in caplog.messages)
+
+
+def test_deterministic_brief_coverage_runs_when_topic_llm_fails() -> None:
+    """Topic-extraction errors do not prevent deterministic brief coverage."""
+    brief = Brief(
+        text=(
+            "Answer annual leave questions for shore staff. "
+            "It should also tell staff what bonus they will receive."
+        )
+    )
+
+    def respond(messages, model, schema, temperature, seed):
+        del messages, model, temperature, seed
+        if schema.__name__ == "_IntakeTopicExtraction":
+            raise RuntimeError("topic model unavailable")
+        return {
+            "scope": "Policy questions",
+            "audience": "Employees",
+            "tone": "Clear",
+            "must_answer": ["annual leave"],
+            "must_refuse": [],
+            "assumptions": [],
+            "open_gaps": [],
+        }
+
+    requirements = write_requirements(
+        brief,
+        make_inventory(),
+        [],
+        FakeLLM(respond),
+    )
+
+    assert "bonus" in requirements.must_answer
+
+
+def test_topic_merge_deduplicates_and_drops_document_titles() -> None:
+    """Final topics merge by stem overlap and omit literal document titles."""
+    inventory = [
+        DocInventoryItem(
+            path="Leave_Policy.pdf",
+            type="pdf",
+            n_chars=50,
+            headings=["Travel Policy"],
+            summary="",
+        )
+    ]
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="Policy topics",
+            audience="shore staff",
+            tone="Clear",
+            must_answer=[
+                "annual paid leave",
+                "annual leave",
+                "Travel Policy",
+                "bonus amount",
+                "individual bonus amount",
+            ],
+        ),
+        inventory=inventory,
+    )
+
+    assert requirements.must_answer == ["annual leave", "bonus amount"]
+
+
+def test_audience_is_trimmed_and_limited_to_four_words() -> None:
+    """Audience qualifiers are removed and only a short label is retained."""
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="Policy questions",
+            audience="shore staff seeking detailed help from the HR team",
+            tone="Clear",
+        )
+    )
+
+    assert requirements.audience == "shore staff"
+
+
+def test_explicit_brief_lists_keep_topics_and_all_documents_represented(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Explicit list items survive poor extraction and cover every source document."""
+    caplog.set_level("INFO", logger="forgeai.intake")
+    inventory = [
+        DocInventoryItem(
+            path="Leave_Policy.pdf",
+            type="pdf",
+            n_chars=100,
+            headings=["Leave Policy"],
+            summary="",
+        ),
+        DocInventoryItem(
+            path="Travel_and_Expenses_Policy.pdf",
+            type="pdf",
+            n_chars=100,
+            headings=["Travel and Expenses"],
+            summary="",
+        ),
+        DocInventoryItem(
+            path="Code_of_Conduct.docx",
+            type="docx",
+            n_chars=100,
+            headings=["Code of Conduct"],
+            summary="",
+        ),
+    ]
+    brief = Brief(
+        text=(
+            "Answer policy questions including leave, travel and expenses, and "
+            "conduct. It should also tell staff what bonus they will receive."
+        )
+    )
+    llm = FakeLLM(
+        [
+            topic_response(
+                ["conduct"],
+                [{"path": "Code_of_Conduct.docx", "topics": ["conduct"]}],
+            ),
+            {
+                "scope": "Policy questions",
+                "audience": "Shore staff",
+                "tone": "Clear",
+                "must_answer": ["conduct"],
+                "must_refuse": [],
+                "assumptions": [],
+                "open_gaps": [],
+            },
+        ]
+    )
+
+    requirements = write_requirements(brief, inventory, [], llm)
+
+    assert "leave" in requirements.must_answer
+    assert "travel and expenses" in requirements.must_answer
+    assert "conduct" in requirements.must_answer
+    assert "bonus" in requirements.must_answer
+    assert all(
+        any(intake._topic_represents_document(topic, item) for topic in requirements.must_answer)
+        for item in inventory
+    )
+    assert any("after LLM extraction" in message for message in caplog.messages)
+    assert any("after brief coverage" in message for message in caplog.messages)
+    assert any("after list parsing" in message for message in caplog.messages)
+    assert any("after merge" in message for message in caplog.messages)
+    assert any("Final intake topics" in message for message in caplog.messages)
+
+
+def test_brief_topics_are_never_removed_by_the_eight_topic_cap() -> None:
+    """Brief priority topics remain even when they exceed the nominal cap."""
+    brief_topics = [
+        "leave",
+        "travel",
+        "conduct",
+        "bonus",
+        "salary",
+        "pension",
+        "options",
+        "payroll",
+        "hiring",
+    ]
+    explicit_list = ", ".join(brief_topics[:-1]) + ", and " + brief_topics[-1]
+    brief = Brief(text=f"Answer questions including {explicit_list}.")
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="Business questions",
+            audience="Staff",
+            tone="Clear",
+            must_answer=["other generated topic"],
+        ),
+        brief=brief,
+    )
+
+    assert all(topic in requirements.must_answer for topic in brief_topics)
+    assert "other generated topic" not in requirements.must_answer
+
+
+def test_unrepresented_documents_receive_title_topics() -> None:
+    """Documents without matching extracted subjects get a title-based topic."""
+    inventory = [
+        DocInventoryItem(
+            path="Leave_Policy.pdf",
+            type="pdf",
+            n_chars=100,
+            headings=[],
+            summary="",
+        ),
+        DocInventoryItem(
+            path="Code_of_Conduct.docx",
+            type="docx",
+            n_chars=100,
+            headings=[],
+            summary="",
+        ),
+    ]
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="Business questions",
+            audience="Staff",
+            tone="Clear",
+            must_answer=["unrelated topic"],
+        ),
+        inventory=inventory,
+    )
+
+    assert "Leave Policy" in requirements.must_answer
+    assert "Code of Conduct" in requirements.must_answer
+    assert all(
+        any(intake._topic_represents_document(topic, item) for topic in requirements.must_answer)
+        for item in inventory
+    )
+
+
 def test_requirements_markdown_contains_assumptions_section(tmp_path: Path) -> None:
     """Saved Markdown clearly lists assumptions and open gaps."""
     requirements = Requirements(
@@ -553,6 +795,7 @@ def test_requirements_markdown_lists_groundability(tmp_path: Path) -> None:
                 topic="annual leave",
                 status="SUPPORTED",
                 best_score=0.9,
+                reason="The policy states a concrete leave entitlement.",
                 evidence_quote="Employees receive annual leave.",
                 chunk_id="policy.md#1",
             )
@@ -562,6 +805,7 @@ def test_requirements_markdown_lists_groundability(tmp_path: Path) -> None:
     markdown = (tmp_path / "requirements.md").read_text(encoding="utf-8")
     assert "## Groundability" in markdown
     assert "annual leave" in markdown
+    assert "The policy states a concrete leave entitlement." in markdown
     assert "Employees receive annual leave." in markdown
 
 

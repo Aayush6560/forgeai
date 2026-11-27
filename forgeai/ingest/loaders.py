@@ -40,6 +40,12 @@ def load_folder(path: str | Path) -> list[Document]:
 
     documents: list[Document] = []
     for file_path in files:
+        if file_path.name.casefold() in {"brief.txt", "traps.md"}:
+            logger.warning(
+                "Ignoring metadata file outside the document corpus: %s",
+                file_path,
+            )
+            continue
         relative_path = _relative_path(root, file_path)
         extension = file_path.suffix.lower()
         warning_list: list[str] = []

@@ -13,6 +13,7 @@ from typing import TypeVar, cast
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from forgeai import config
 from forgeai.config import CACHE_DIR, EMBED_MODEL, GEN_MODEL, OLLAMA_HOST
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -42,7 +43,7 @@ class LLM:
         *,
         host: str | None = None,
         cache_dir: str | Path | None = None,
-        timeout: float = 120.0,
+        timeout: float | None = None,
         retries: int = 2,
         backoff_base: float = 0.5,
         use_cache: bool = True,
@@ -51,14 +52,15 @@ class LLM:
         """Create a client; an injected HTTP client is useful for offline tests."""
         if retries < 0:
             raise ValueError("retries must be non-negative")
-        if timeout <= 0:
+        selected_timeout = config.LLM_TIMEOUT if timeout is None else timeout
+        if selected_timeout <= 0:
             raise ValueError("timeout must be positive")
         if backoff_base < 0:
             raise ValueError("backoff_base must be non-negative")
 
         self.host = (host or OLLAMA_HOST).rstrip("/")
         self.cache_dir = Path(cache_dir) if cache_dir is not None else CACHE_DIR
-        self.timeout = timeout
+        self.timeout = selected_timeout
         self.retries = retries
         self.backoff_base = backoff_base
         self.use_cache = use_cache
@@ -93,9 +95,26 @@ class LLM:
         temperature: float = 0.0,
         seed: int = 42,
         tools: list[dict[str, object]] | None = None,
+        num_ctx: int | None = None,
+        num_predict: int | None = None,
     ) -> str | ModelT | dict[str, object]:
         """Send a chat request, optionally validating output or offering tools."""
         selected_model = model or GEN_MODEL
+        selected_num_ctx = config.NUM_CTX if num_ctx is None else num_ctx
+        selected_num_predict = config.MAX_TOKENS if num_predict is None else num_predict
+        if selected_num_ctx <= 0 or selected_num_predict <= 0:
+            raise ValueError("num_ctx and num_predict must be positive")
+        call_started = time.perf_counter()
+        prompt_chars = sum(
+            len(content)
+            for message in messages
+            if isinstance((content := message.get("content")), str)
+        )
+        logger.info(
+            "LLM chat started model=%s prompt_chars=%d",
+            selected_model,
+            prompt_chars,
+        )
         cache_path = (
             self._chat_cache_path(
                 [dict(message) for message in messages],
@@ -103,6 +122,8 @@ class LLM:
                 schema,
                 temperature,
                 seed,
+                selected_num_ctx,
+                selected_num_predict,
             )
             if tools is None
             else None
@@ -113,6 +134,12 @@ class LLM:
             if isinstance(content, str):
                 if schema is None:
                     self._record_usage(calls=1, cache_hits=1)
+                    self._log_chat_completion(
+                        selected_model,
+                        prompt_chars,
+                        "hit",
+                        call_started,
+                    )
                     return content
                 try:
                     parsed = schema.model_validate_json(content)
@@ -120,6 +147,12 @@ class LLM:
                     logger.warning("Ignoring invalid cached response for %s", selected_model)
                 else:
                     self._record_usage(calls=1, cache_hits=1)
+                    self._log_chat_completion(
+                        selected_model,
+                        prompt_chars,
+                        "hit",
+                        call_started,
+                    )
                     return cast(ModelT, parsed)
 
         current_messages = [dict(message) for message in messages]
@@ -127,7 +160,6 @@ class LLM:
         completion_tokens = 0
         server_latency_ms = 0.0
         has_server_latency = False
-        call_started = time.perf_counter()
         cache_content = ""
         result: str | ModelT | dict[str, object]
         try:
@@ -139,6 +171,8 @@ class LLM:
                     temperature,
                     seed,
                     tools,
+                    selected_num_ctx,
+                    selected_num_predict,
                 )
                 prompt_tokens += int(usage.get("prompt_tokens", 0))
                 completion_tokens += int(usage.get("completion_tokens", 0))
@@ -204,6 +238,12 @@ class LLM:
                 if has_server_latency
                 else (time.perf_counter() - call_started) * 1000
             )
+            self._log_chat_completion(
+                selected_model,
+                prompt_chars,
+                "miss",
+                call_started,
+            )
             self._record_usage(
                 calls=1,
                 prompt_tokens=prompt_tokens,
@@ -215,9 +255,15 @@ class LLM:
         """Create embeddings, caching each text separately on disk."""
         selected_model = model or EMBED_MODEL
         call_started = time.perf_counter()
+        prompt_chars = sum(len(text) for text in texts)
         cache_hits = 0
         latency_ms = 0.0
         has_server_latency = False
+        logger.info(
+            "LLM embed started model=%s prompt_chars=%d",
+            selected_model,
+            prompt_chars,
+        )
         try:
             embeddings_by_text: dict[str, list[float]] = {}
             missing: list[str] = []
@@ -253,6 +299,15 @@ class LLM:
                 if cache_hits == 0
                 else 0.0
             )
+            unique_texts = len(set(texts))
+            cache_status = "hit" if cache_hits == unique_texts else "miss"
+            logger.info(
+                "LLM embed model=%s prompt_chars=%d cache=%s elapsed_seconds=%.3f",
+                selected_model,
+                prompt_chars,
+                cache_status,
+                time.perf_counter() - call_started,
+            )
             self._record_usage(
                 calls=1,
                 cache_hits=cache_hits,
@@ -270,14 +325,21 @@ class LLM:
         schema: type[BaseModel] | None,
         temperature: float,
         seed: int,
-        tools: list[dict[str, object]] | None = None,
+        tools: list[dict[str, object]] | None,
+        num_ctx: int,
+        num_predict: int,
     ) -> tuple[str | dict[str, object], dict[str, int | float]]:
         """Perform one Ollama chat request and return its text and usage."""
         payload: dict[str, object] = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "options": {"temperature": temperature, "seed": seed},
+            "options": {
+                "temperature": temperature,
+                "seed": seed,
+                "num_ctx": num_ctx,
+                "num_predict": num_predict,
+            },
         }
         if schema is not None:
             payload["format"] = schema.model_json_schema()
@@ -339,7 +401,9 @@ class LLM:
 
     def _post(self, endpoint: str, payload: dict[str, object]) -> httpx.Response:
         """Post JSON to Ollama, retrying transient connection failures."""
-        for attempt in range(self.retries + 1):
+        connection_retries = 0
+        read_timeout_retried = False
+        while True:
             try:
                 response = self._client.post(
                     f"{self.host}{endpoint}",
@@ -348,19 +412,69 @@ class LLM:
                 )
                 response.raise_for_status()
                 return response
-            except httpx.RequestError as error:
-                if attempt < self.retries:
-                    time.sleep(self.backoff_base * (2**attempt))
+            except httpx.ReadTimeout as error:
+                if self.retries > 0 and not read_timeout_retried:
+                    read_timeout_retried = True
+                    logger.warning(
+                        "Retrying Ollama %s model=%s once after read timeout: %s",
+                        endpoint,
+                        payload.get("model", "unknown"),
+                        error,
+                    )
+                    time.sleep(self.backoff_base)
                     continue
+                logger.warning(
+                    "Ollama %s model=%s timed out after read timeout: %s",
+                    endpoint,
+                    payload.get("model", "unknown"),
+                    error,
+                )
+                raise LLMUnavailable(
+                    f"Ollama request to {self.host}{endpoint} timed out: {error}"
+                ) from error
+            except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+                if connection_retries < self.retries:
+                    logger.warning(
+                        "Retrying Ollama %s model=%s after connection error "
+                        "(retry %d/%d): %s",
+                        endpoint,
+                        payload.get("model", "unknown"),
+                        connection_retries + 1,
+                        self.retries,
+                        error,
+                    )
+                    time.sleep(self.backoff_base * (2**connection_retries))
+                    connection_retries += 1
+                    continue
+                logger.warning(
+                    "Ollama %s model=%s connection failed after %d retries: %s",
+                    endpoint,
+                    payload.get("model", "unknown"),
+                    connection_retries,
+                    error,
+                )
                 raise LLMUnavailable(
                     f"Could not connect to Ollama at {self.host}: {error}"
+                ) from error
+            except httpx.TimeoutException as error:
+                logger.warning(
+                    "Ollama %s model=%s timed out without retry: %s",
+                    endpoint,
+                    payload.get("model", "unknown"),
+                    error,
+                )
+                raise LLMUnavailable(
+                    f"Ollama request to {self.host}{endpoint} timed out: {error}"
+                ) from error
+            except httpx.RequestError as error:
+                raise LLMUnavailable(
+                    f"Ollama request to {self.host}{endpoint} failed: {error}"
                 ) from error
             except httpx.HTTPStatusError as error:
                 raise LLMUnavailable(
                     f"Ollama returned HTTP {error.response.status_code}: "
                     f"{error.response.text}"
                 ) from error
-        raise LLMUnavailable(f"Could not connect to Ollama at {self.host}")
 
     @staticmethod
     def _response_json(response: httpx.Response) -> dict[str, object]:
@@ -380,6 +494,8 @@ class LLM:
         schema: type[BaseModel] | None,
         temperature: float,
         seed: int,
+        num_ctx: int,
+        num_predict: int,
     ) -> Path:
         """Build a cache path from every input that affects a chat response."""
         key = {
@@ -388,6 +504,8 @@ class LLM:
             "schema": schema.model_json_schema() if schema is not None else None,
             "temperature": temperature,
             "seed": seed,
+            "num_ctx": num_ctx,
+            "num_predict": num_predict,
         }
         return self.cache_dir / "chat" / f"{self._digest(key)}.json"
 
@@ -454,6 +572,22 @@ class LLM:
         self._usage["total_completion_tokens"] += completion_tokens
         self._usage["total_latency_ms"] += latency_ms
 
+    def _log_chat_completion(
+        self,
+        model: str,
+        prompt_chars: int,
+        cache_status: str,
+        call_started: float,
+    ) -> None:
+        """Log completion metrics for one logical chat call."""
+        logger.info(
+            "LLM chat model=%s prompt_chars=%d cache=%s elapsed_seconds=%.3f",
+            model,
+            prompt_chars,
+            cache_status,
+            time.perf_counter() - call_started,
+        )
+
 
 class FakeLLM(LLM):
     """Scripted LLM test double that never performs network requests."""
@@ -478,7 +612,9 @@ class FakeLLM(LLM):
         schema: type[BaseModel] | None,
         temperature: float,
         seed: int,
-        tools: list[dict[str, object]] | None = None,
+        tools: list[dict[str, object]] | None,
+        num_ctx: int,
+        num_predict: int,
     ) -> tuple[str | dict[str, object], dict[str, int | float]]:
         """Return the next scripted chat value and record the attempted call."""
         self.calls.append(
@@ -488,6 +624,8 @@ class FakeLLM(LLM):
                 "schema": schema,
                 "temperature": temperature,
                 "seed": seed,
+                "num_ctx": num_ctx,
+                "num_predict": num_predict,
             }
         )
         if tools is not None:

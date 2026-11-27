@@ -18,6 +18,7 @@ dependencies = [
     "numpy",
     "pypdf",
     "python-docx",
+    "reportlab",
     "pandas",
     "fastapi",
     "uvicorn",

@@ -8,7 +8,6 @@ import yaml
 import forgeai.runner as runner_module
 from forgeai.generator import (
     BASELINE_RULES,
-    PARTIAL_TOPIC_RULE,
     generate_agent,
     load_agent,
     save_agent,
@@ -24,17 +23,14 @@ from forgeai.schemas import (
 
 
 def section_responses() -> list[dict[str, object]]:
-    """Return valid scripted outputs for generated system sections and name."""
+    """Return valid outputs for the sections the model is allowed to write."""
     return [
-        {"role": "A document-grounded policy assistant."},
         {"tone": "Clear, respectful, and concise."},
         {
             "refusal_template": (
                 "The documents do not cover this; please contact HR for guidance."
             )
         },
-        {"rules": ["Keep answers concise and relevant to the requested topic."]},
-        {"name": "shore-leave-assistant"},
     ]
 
 
@@ -217,9 +213,12 @@ def test_llm_failure_still_returns_valid_agent_and_save_yaml(tmp_path: Path) -> 
     )
 
     assert agent.name == "shore-staff-assistant"
-    assert agent.system_prompt.role
-    assert agent.system_prompt.tone == "Clear and respectful"
-    assert len(agent.system_prompt.rules) == len(BASELINE_RULES)
+    assert agent.system_prompt.role == (
+        "An assistant for Shore staff that answers questions using only the "
+        "provided documents. It declines anything the documents do not cover."
+    )
+    assert agent.system_prompt.tone == "professional and helpful"
+    assert agent.system_prompt.rules == BASELINE_RULES
     assert agent.retrieval.chunk_size == 400
     output = tmp_path / "agent.yaml"
     save_agent(agent, output)
@@ -230,11 +229,11 @@ def test_llm_failure_still_returns_valid_agent_and_save_yaml(tmp_path: Path) -> 
 def test_refusal_retries_topic_word_with_a_generic_template() -> None:
     """A banned topic token causes one retry with explicit banned terms."""
     responses = section_responses()
-    responses[2] = {
+    responses[1] = {
         "refusal_template": "The documents do not cover bonus information."
     }
     responses.insert(
-        3,
+        2,
         {
             "refusal_template": (
                 "I can't answer that from the available documents. "
@@ -275,10 +274,78 @@ def test_refusal_retries_topic_word_with_a_generic_template() -> None:
     assert "bonus" in str(refusal_calls[1]["messages"][0]["content"])
 
 
+def test_refusal_template_with_brackets_is_rejected_and_retried() -> None:
+    """Bracket placeholders are rejected even when the text is otherwise generic."""
+    responses = section_responses()
+    responses[1] = {"refusal_template": "I can't answer [that]."}
+    responses.insert(
+        2,
+        {
+            "refusal_template": (
+                "I can't answer that from the available documents. Please contact HR."
+            )
+        },
+    )
+    llm = FakeLLM(responses)
+
+    agent = generate_agent(
+        Brief(text="Answer leave policy questions."),
+        Requirements(
+            scope="HR policy support.",
+            audience="Shore staff",
+            tone="Clear",
+            must_answer=["leave policy"],
+            must_refuse=["bonus amount"],
+        ),
+        [],
+        [],
+        "data/hr",
+        llm,
+    )
+
+    assert "[" not in agent.system_prompt.refusal_template
+    assert "]" not in agent.system_prompt.refusal_template
+    refusal_calls = [
+        call
+        for call in llm.calls
+        if isinstance(call.get("messages"), list)
+        and "Write one polite, generic refusal"
+        in str(call["messages"][0].get("content", ""))
+    ]
+    assert len(refusal_calls) == 2
+
+
+def test_refusal_template_placeholders_fall_back_after_retry() -> None:
+    """Brace and X/Y placeholders are rejected on both attempts."""
+    responses = section_responses()
+    responses[1] = {"refusal_template": "I can't answer {specific topic}."}
+    responses.insert(2, {"refusal_template": "Please contact X about that."})
+
+    agent = generate_agent(
+        Brief(text="Answer HR policy questions."),
+        Requirements(
+            scope="HR policy support.",
+            audience="Shore staff",
+            tone="Clear",
+            must_answer=["leave policy"],
+            must_refuse=["bonus amount"],
+        ),
+        [],
+        [],
+        "data/hr",
+        FakeLLM(responses),
+    )
+
+    assert agent.system_prompt.refusal_template == (
+        "I can't answer that from the available documents. For anything they "
+        "don't cover, please contact HR."
+    )
+
+
 def test_generic_refusal_passes_without_retry() -> None:
     """A topic-neutral refusal remains valid without an unnecessary retry."""
     responses = section_responses()
-    responses[2] = {
+    responses[1] = {
         "refusal_template": (
             "I can't answer that from the available documents. Please contact HR."
         )
@@ -314,9 +381,9 @@ def test_generic_refusal_passes_without_retry() -> None:
 def test_refusal_over_forty_words_is_retried() -> None:
     """The length guard still rejects an otherwise topic-neutral refusal."""
     responses = section_responses()
-    responses[2] = {"refusal_template": " ".join(["Please"] * 41)}
+    responses[1] = {"refusal_template": " ".join(["Please"] * 41)}
     responses.insert(
-        3,
+        2,
         {"refusal_template": "I can't answer that from the available documents."},
     )
 
@@ -337,11 +404,11 @@ def test_refusal_over_forty_words_is_retried() -> None:
 def test_refusal_rejects_document_heading_name() -> None:
     """A template that names a document heading gets regenerated."""
     responses = section_responses()
-    responses[2] = {
+    responses[1] = {
         "refusal_template": "The travel benefits are not covered by the materials."
     }
     responses.insert(
-        3,
+        2,
         {"refusal_template": "I can't answer that from the available documents."},
     )
 
@@ -374,11 +441,11 @@ def test_refusal_rejects_document_heading_name() -> None:
 def test_two_rejected_refusals_use_deterministic_fallback() -> None:
     """A second invalid template falls back to the standard HR refusal."""
     responses = section_responses()
-    responses[2] = {
+    responses[1] = {
         "refusal_template": "The documents do not cover bonus information."
     }
     responses.insert(
-        3,
+        2,
         {"refusal_template": "I cannot provide amounts from these sources."},
     )
 
@@ -424,20 +491,14 @@ def test_name_with_must_refuse_topic_uses_audience_fallback() -> None:
     assert agent.name == "shore-staff-assistant"
 
 
-def test_partial_baseline_is_conditional_and_tone_rule_is_filtered() -> None:
-    """PARTIAL instructions are conditional and supplementary tone repeats drop."""
+def test_grounding_rules_are_deterministic_and_contain_no_status_labels() -> None:
+    """Per-topic restrictions come from ground results, not generated prose."""
     responses = section_responses()
-    responses[1] = {"tone": "Informative and helpful."}
-    responses[3] = {
-        "rules": [
-            "Maintain an informative tone.",
-            "State which source supports each answer.",
-        ]
-    }
+    responses[0] = {"tone": "Informative and helpful."}
 
     agent = generate_agent(
         Brief(text="Answer questions about leave."),
-        make_requirements(["leave policy"]),
+        make_requirements(["leave policy", "bonus amount"]),
         [
             TopicGround(
                 topic="leave policy",
@@ -445,7 +506,12 @@ def test_partial_baseline_is_conditional_and_tone_rule_is_filtered() -> None:
                 best_score=0.6,
                 evidence_quote="Some leave details.",
                 chunk_id="leave#1",
-            )
+            ),
+            TopicGround(
+                topic="bonus amount",
+                status="UNSUPPORTED",
+                best_score=0.1,
+            ),
         ],
         [],
         "data/policies",
@@ -453,25 +519,195 @@ def test_partial_baseline_is_conditional_and_tone_rule_is_filtered() -> None:
     )
 
     assert agent.system_prompt.rules[: len(BASELINE_RULES)] == BASELINE_RULES
-    assert agent.system_prompt.rules[len(BASELINE_RULES)] == PARTIAL_TOPIC_RULE
-    assert "Maintain an informative tone." not in agent.system_prompt.rules
-    assert agent.system_prompt.rules[-1] == "State which source supports each answer."
+    assert agent.system_prompt.rules[len(BASELINE_RULES) :] == [
+        "For leave policy, answer only what the documents state and say what is missing.",
+        "Do not answer questions about bonus amount; use the refusal message.",
+    ]
+    assert all(
+        not any(
+            label in rule.upper()
+            for label in ("SUPPORTED", "PARTIAL", "UNSUPPORTED")
+        )
+        for rule in agent.system_prompt.rules
+    )
 
 
 def test_name_is_normalized_to_short_kebab_case() -> None:
-    """Generated names obey the word-count and length bounds."""
+    """A deterministic source-derived name obeys the name bounds."""
     agent = generate_agent(
         Brief(text="Answer leave questions for shore staff."),
         make_requirements(["leave policy"]),
+        [
+            TopicGround(
+                topic="annual leave",
+                status="SUPPORTED",
+                best_score=0.9,
+            )
+        ],
+        [],
+        "data/hr",
+        FakeLLM(section_responses()),
+    )
+
+    assert agent.name == "annual-leave-assistant"
+    parts = agent.name.split("-")
+    assert parts[-1] == "assistant"
+    assert len(parts[:-1]) <= 3
+    assert not ({"and", "for", "the", "of", "assistant"} & set(parts[:-1]))
+    assert len(agent.name) <= 30
+    assert 2 <= len(agent.name.split("-")) <= 4
+
+
+def test_role_is_deterministic_and_uses_only_grounded_topics() -> None:
+    """The role uses structured data, never brief prose or unsupported topics."""
+    brief_text = (
+        "I need a highly customized assistant that handles leave, travel, and bonuses."
+    )
+    requirements = Requirements(
+        scope="HR policy support.",
+        audience="Shore staff",
+        tone="Clear",
+        must_answer=[
+            "leave policy",
+            "travel and expenses",
+            "individual bonus amount",
+        ],
+        must_refuse=["individual bonus amount"],
+    )
+    grounds = [
+        TopicGround(topic="leave policy", status="SUPPORTED", best_score=0.9),
+        TopicGround(topic="travel and expenses", status="PARTIAL", best_score=0.7),
+        TopicGround(
+            topic="individual bonus amount",
+            status="UNSUPPORTED",
+            best_score=0.1,
+        ),
+    ]
+    llm = FakeLLM(section_responses())
+
+    agent = generate_agent(
+        Brief(text=brief_text),
+        requirements,
+        grounds,
+        [],
+        "data/hr",
+        llm,
+    )
+
+    assert agent.system_prompt.role == (
+        "An assistant for Shore staff that answers questions about leave policy, "
+        "travel and expenses using only the provided documents. It declines "
+        "anything the documents do not cover."
+    )
+    assert brief_text.casefold() not in agent.system_prompt.role.casefold()
+    assert "bonus" not in agent.system_prompt.role.casefold()
+    assert not any(
+        "Write the assistant's role" in str(call.get("messages", ""))
+        for call in llm.calls
+    )
+
+
+def test_role_audience_is_trimmed_to_four_words() -> None:
+    """A long qualified audience is reduced deterministically in the role."""
+    requirements = Requirements(
+        scope="Policy support.",
+        audience="senior regional shore staff seeking detailed help",
+        tone="Clear",
+        must_answer=[],
+    )
+    agent = generate_agent(
+        Brief(text="Answer policy questions."),
+        requirements,
         [],
         [],
         "data/hr",
         FakeLLM(section_responses()),
     )
 
-    assert agent.name == "shore-leave-assistant"
-    assert len(agent.name) <= 30
-    assert 2 <= len(agent.name.split("-")) <= 4
+    assert agent.system_prompt.role.startswith(
+        "An assistant for senior regional shore staff that answers"
+    )
+
+
+@pytest.mark.parametrize(
+    "tone",
+    [
+        "Clear bonus guidance",
+        "Professional, calm, direct, helpful, warm, and supportive overall",
+        "PARTIAL and concise",
+    ],
+)
+def test_invalid_tone_uses_deterministic_fallback(tone: str) -> None:
+    """Banned words, status labels, or more than six words use the fixed tone."""
+    responses = section_responses()
+    responses[0] = {"tone": tone}
+    agent = generate_agent(
+        Brief(text="Answer leave questions."),
+        Requirements(
+            scope="Policy support.",
+            audience="Employees",
+            tone="Clear",
+            must_answer=["leave policy", "bonus amount"],
+            must_refuse=["bonus amount"],
+        ),
+        [
+            TopicGround(topic="leave policy", status="SUPPORTED", best_score=0.9),
+            TopicGround(topic="bonus amount", status="UNSUPPORTED", best_score=0.1),
+        ],
+        [],
+        "data/hr",
+        FakeLLM(responses),
+    )
+
+    assert agent.system_prompt.tone == "professional and helpful"
+
+
+def test_agent_yaml_records_one_line_grounding_reasons(tmp_path: Path) -> None:
+    """Agent YAML includes a concise rationale for every topic status."""
+    agent = generate_agent(
+        Brief(text="Answer leave questions."),
+        make_requirements(["leave policy", "bonus amount"]),
+        [
+            TopicGround(
+                topic="leave policy",
+                status="SUPPORTED",
+                best_score=0.9,
+                reason="A retrieved sentence supports leave policy.",
+            ),
+            TopicGround(
+                topic="bonus amount",
+                status="UNSUPPORTED",
+                best_score=0.1,
+            ),
+        ],
+        [],
+        "data/hr",
+        FakeLLM(section_responses()),
+    )
+    output = tmp_path / "agent.yaml"
+    save_agent(agent, output)
+    grounding = yaml.safe_load(output.read_text(encoding="utf-8"))["grounding"]
+
+    assert len(grounding) == 2
+    assert all(item["reason"] and "\n" not in item["reason"] for item in grounding)
+    assert grounding[0]["reason"] == "A retrieved sentence supports leave policy."
+
+
+def test_name_with_brief_fillers_uses_supported_topic_source() -> None:
+    """Names with generic brief-filler tokens are replaced deterministically."""
+    agent = generate_agent(
+        Brief(text="I need an assistant that answers policy questions."),
+        make_requirements(["leave policy"]),
+        [
+            TopicGround(topic="annual leave", status="SUPPORTED", best_score=0.9)
+        ],
+        [],
+        "data/hr",
+        FakeLLM(section_responses()),
+        name="I Need an Assistant",
+    )
+
+    assert agent.name == "annual-leave-assistant"
 
 
 def test_saved_doc_path_resolves_from_yaml_when_loaded_elsewhere(

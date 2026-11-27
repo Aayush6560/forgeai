@@ -118,6 +118,23 @@ def test_loader_handles_non_utf8_and_filename_spaces(tmp_path: Path) -> None:
     assert any("spaces" in warning for warning in documents[0].warnings)
 
 
+def test_loader_warns_and_skips_metadata_files(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Brief and trap metadata are logged and excluded from source documents."""
+    (tmp_path / "policy.md").write_text("Policy text.", encoding="utf-8")
+    (tmp_path / "TRAPS.md").write_text("Unanswerable topics.", encoding="utf-8")
+    (tmp_path / "brief.txt").write_text("A user brief.", encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        documents = load_folder(tmp_path)
+
+    assert [document.path for document in documents] == ["policy.md"]
+    assert "TRAPS.md" in caplog.text
+    assert "brief.txt" in caplog.text
+
+
 def test_each_csv_row_becomes_one_named_chunk(tmp_path: Path) -> None:
     """Tabular chunking emits one filename-prefixed chunk per source row."""
     source = tmp_path / "parts list.csv"
@@ -179,6 +196,18 @@ def test_inventory_summary_falls_back_to_first_300_characters() -> None:
     inventory = build_inventory([doc], llm)
 
     assert inventory[0].summary == text[:300]
+
+
+def test_inventory_summary_prompt_is_limited_to_6000_characters() -> None:
+    """Long document text is capped before it is sent for summarization."""
+    doc = Document(path="long.txt", type="txt", text="x" * 8_000)
+    llm = DeterministicFakeLLM()
+
+    build_inventory([doc], llm)
+
+    prompt = llm.calls[0]["messages"][0]["content"]
+    assert "x" * 6_000 in prompt
+    assert "x" * 6_001 not in prompt
 
 
 def _part_number_chunks() -> list[Chunk]:

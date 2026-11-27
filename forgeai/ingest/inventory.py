@@ -8,7 +8,7 @@ from forgeai.llm import LLM, load_prompt
 from forgeai.schemas import DocInventoryItem
 
 logger = logging.getLogger(__name__)
-SUMMARY_INPUT_LIMIT = 12_000
+SUMMARY_INPUT_LIMIT = 6_000
 CSV_SAMPLE_ROWS = 5
 
 

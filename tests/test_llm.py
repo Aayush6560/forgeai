@@ -11,7 +11,14 @@ from pydantic import BaseModel
 
 import forgeai.config as config
 import forgeai.llm as llm_module
-from forgeai.llm import FakeLLM, LLMBadOutput, LLM, load_prompt, preflight
+from forgeai.llm import (
+    FakeLLM,
+    LLMBadOutput,
+    LLM,
+    LLMUnavailable,
+    load_prompt,
+    preflight,
+)
 
 
 class Answer(BaseModel):
@@ -79,6 +86,32 @@ def test_chat_cache_hit_avoids_second_http_call(tmp_path: Path) -> None:
     assert llm.usage_summary()["total_completion_tokens"] == 4
 
 
+def test_chat_logs_prompt_cache_status_and_elapsed_time(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Chat logs include model, prompt size, cache state, and elapsed seconds."""
+    with httpx.Client(
+        transport=httpx.MockTransport(make_chat_response)
+    ) as client:
+        llm = LLM(cache_dir=tmp_path, client=client)
+        with caplog.at_level("INFO"):
+            llm.chat(
+                [{"role": "user", "content": "Say hello"}],
+                model="logging-model",
+            )
+            llm.chat(
+                [{"role": "user", "content": "Say hello"}],
+                model="logging-model",
+            )
+
+    assert "model=logging-model" in caplog.text
+    assert "prompt_chars=9" in caplog.text
+    assert "cache=miss" in caplog.text
+    assert "cache=hit" in caplog.text
+    assert "elapsed_seconds=" in caplog.text
+
+
 def test_usage_summary_tracks_ollama_tokens_and_latency(tmp_path: Path) -> None:
     """Usage values from Ollama are accumulated for each network call."""
     with httpx.Client(
@@ -120,6 +153,80 @@ def test_chat_sends_json_schema_in_ollama_format_field(tmp_path: Path) -> None:
 
     assert answer == Answer(answer="ok")
     assert request_payloads[0]["format"] == Answer.model_json_schema()
+    assert request_payloads[0]["options"]["num_ctx"] == 4096
+    assert request_payloads[0]["options"]["num_predict"] == 512
+
+
+def test_chat_allows_context_and_output_limit_overrides(tmp_path: Path) -> None:
+    """Per-request context and output limits override configured defaults."""
+    request_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        request_payloads.append(json.loads(request.read()))
+        return make_chat_response(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        llm = LLM(cache_dir=tmp_path, client=client, use_cache=False)
+        llm.chat(
+            [{"role": "user", "content": "Answer"}],
+            num_ctx=8192,
+            num_predict=2048,
+        )
+
+    assert request_payloads[0]["options"]["num_ctx"] == 8192
+    assert request_payloads[0]["options"]["num_predict"] == 2048
+
+
+def test_read_timeout_is_retried_at_most_once(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Even a high retry setting allows only one retry for read timeouts."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        raise httpx.ReadTimeout("generation timed out", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        llm = LLM(
+            cache_dir=tmp_path,
+            client=client,
+            retries=8,
+            backoff_base=0,
+            use_cache=False,
+        )
+        with caplog.at_level("WARNING"):
+            with pytest.raises(LLMUnavailable, match="timed out"):
+                llm.chat([{"role": "user", "content": "Answer"}])
+
+    assert len(requests) == 2
+    assert "retrying" in caplog.text.casefold()
+    assert "timed out" in caplog.text.casefold()
+
+
+def test_connection_error_uses_the_configured_retry_budget(tmp_path: Path) -> None:
+    """Transient connection errors use the caller-configured retry count."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        return make_chat_response(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        llm = LLM(
+            cache_dir=tmp_path,
+            client=client,
+            retries=1,
+            backoff_base=0,
+            use_cache=False,
+        )
+        result = llm.chat([{"role": "user", "content": "Answer"}])
+
+    assert result == "cached response"
+    assert len(requests) == 2
 
 
 def test_chat_sends_tools_and_returns_tool_calls(tmp_path: Path) -> None:
@@ -292,15 +399,25 @@ def test_config_values_are_overridden_by_environment(
     """All model defaults and the Ollama host are environment configurable."""
     with monkeypatch.context() as environment:
         environment.setenv("FORGE_GEN_MODEL", "generator-test")
+        environment.setenv("FORGE_VERIFY_MODEL", "verifier-test")
         environment.setenv("FORGE_JUDGE_MODEL", "judge-test")
         environment.setenv("FORGE_EMBED_MODEL", "embedding-test")
         environment.setenv("OLLAMA_HOST", "http://ollama.test/")
+        environment.setenv("FORGE_LLM_TIMEOUT", "345.5")
+        environment.setenv("FORGE_NUM_CTX", "8192")
+        environment.setenv("FORGE_MAX_TOKENS", "2048")
         importlib.reload(config)
 
         assert config.GEN_MODEL == "generator-test"
+        assert config.VERIFY_MODEL == "verifier-test"
         assert config.JUDGE_MODEL == "judge-test"
         assert config.EMBED_MODEL == "embedding-test"
         assert config.OLLAMA_HOST == "http://ollama.test"
+        assert config.LLM_TIMEOUT == 345.5
+        assert config.NUM_CTX == 8192
+        assert config.MAX_TOKENS == 2048
+        with LLM() as llm:
+            assert llm.timeout == 345.5
 
     importlib.reload(config)
 
@@ -310,17 +427,25 @@ def test_config_has_required_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     with monkeypatch.context() as environment:
         for key in (
             "FORGE_GEN_MODEL",
+            "FORGE_VERIFY_MODEL",
             "FORGE_JUDGE_MODEL",
             "FORGE_EMBED_MODEL",
             "OLLAMA_HOST",
+            "FORGE_LLM_TIMEOUT",
+            "FORGE_NUM_CTX",
+            "FORGE_MAX_TOKENS",
         ):
             environment.delenv(key, raising=False)
         importlib.reload(config)
 
         assert config.GEN_MODEL == "qwen2.5:7b-instruct"
+        assert config.VERIFY_MODEL == config.GEN_MODEL
         assert config.JUDGE_MODEL == "llama3.1:8b"
         assert config.EMBED_MODEL == "nomic-embed-text"
         assert config.OLLAMA_HOST == "http://localhost:11434"
+        assert config.LLM_TIMEOUT == 600.0
+        assert config.NUM_CTX == 4096
+        assert config.MAX_TOKENS == 512
 
     importlib.reload(config)
 

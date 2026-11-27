@@ -165,6 +165,7 @@ def test_schema_list_fields_default_to_empty_lists() -> None:
     assert prompt.must_refuse == []
     assert agent.tools == []
     assert agent.rejected_tools == []
+    assert agent.grounding == []
 
 
 def test_topic_ground_evidence_defaults_to_empty_strings() -> None:
