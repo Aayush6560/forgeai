@@ -1,6 +1,7 @@
 """Offline tests for agent generation and deterministic tool gating."""
 
 from pathlib import Path
+import re
 
 import pytest
 import yaml
@@ -291,7 +292,7 @@ def test_llm_failure_still_returns_valid_agent_and_save_yaml(tmp_path: Path) -> 
 
     assert agent.name == "policies-assistant"
     assert agent.system_prompt.role == (
-        "An assistant for Shore that answers questions using only the "
+        "An assistant for users that answers questions using only the "
         "provided documents. It declines anything the documents do not cover."
     )
     assert agent.system_prompt.tone == "professional and helpful"
@@ -415,7 +416,7 @@ def test_refusal_template_placeholders_fall_back_after_retry() -> None:
 
     assert agent.system_prompt.refusal_template == (
         "I can't answer that from the available documents. For anything they "
-        "don't cover, please contact HR."
+        "don't cover, please contact the relevant team."
     )
 
 
@@ -544,7 +545,41 @@ def test_two_rejected_refusals_use_deterministic_fallback() -> None:
     assert agent.system_prompt.refusal_template.startswith(
         "I can't answer that from the available documents."
     )
-    assert "contact HR" in agent.system_prompt.refusal_template
+    assert agent.system_prompt.refusal_template == (
+        "I can't answer that from the available documents. For anything they "
+        "don't cover, please contact the relevant team."
+    )
+
+
+def test_refusal_templates_with_dangling_phrases_use_fixed_fallback() -> None:
+    """Malformed contact/process wording is rejected on both attempts."""
+    responses = section_responses()
+    responses[1] = {
+        "refusal_template": "Please contact or process this as described."
+    }
+    responses.insert(
+        2,
+        {"refusal_template": "Please contact the team and process"},
+    )
+
+    agent = generate_agent(
+        Brief(text="Answer helpdesk questions."),
+        Requirements(
+            scope="Helpdesk support.",
+            audience="staff",
+            tone="Clear",
+            must_answer=["password reset"],
+        ),
+        [],
+        [],
+        "data/it_helpdesk",
+        FakeLLM(responses),
+    )
+
+    assert agent.system_prompt.refusal_template == (
+        "I can't answer that from the available documents. For anything they "
+        "don't cover, please contact the relevant team."
+    )
 
 
 def test_name_with_must_refuse_topic_uses_audience_fallback() -> None:
@@ -672,7 +707,7 @@ def test_role_is_deterministic_and_uses_only_grounded_topics() -> None:
     )
 
     assert agent.system_prompt.role == (
-        "An assistant for Shore that answers questions about leave policy, "
+        "An assistant for users that answers questions about leave policy, "
         "travel and expenses using only the provided documents. It declines "
         "anything the documents do not cover."
     )
@@ -693,7 +728,12 @@ def test_role_audience_is_trimmed_to_four_words() -> None:
         must_answer=[],
     )
     agent = generate_agent(
-        Brief(text="Answer policy questions."),
+        Brief(
+            text=(
+                "Answer policy questions for senior regional shore staff "
+                "seeking detailed help."
+            )
+        ),
         requirements,
         [],
         [],
@@ -702,7 +742,87 @@ def test_role_audience_is_trimmed_to_four_words() -> None:
     )
 
     assert agent.system_prompt.role.startswith(
-        "An assistant for senior regional shore that answers"
+        "An assistant for senior regional shore staff that answers"
+    )
+
+
+def test_role_audience_comes_from_brief_and_keeps_audience_noun() -> None:
+    """Possessives are removed while the brief's audience noun is retained."""
+    agent = generate_agent(
+        Brief(text="I need an assistant for our staff."),
+        Requirements(
+            scope="Helpdesk support.",
+            audience="members",
+            tone="Clear",
+            must_answer=["password reset"],
+        ),
+        [
+            TopicGround(
+                topic="password reset",
+                status="SUPPORTED",
+                best_score=0.9,
+            )
+        ],
+        [],
+        "data/it_helpdesk",
+        FakeLLM(section_responses()),
+    )
+
+    assert agent.system_prompt.role.startswith(
+        "An assistant for staff that answers questions about password reset"
+    )
+    assert "members" not in agent.system_prompt.role.casefold()
+
+
+def test_instruction_intake_answers_remain_complete_and_untruncated() -> None:
+    """Complete intake instructions are preserved as whole sentences."""
+    answers = [
+        (
+            "Who should urgent issues be escalated to?",
+            "Do not handle urgent or escalated issues itself. Tell the person to "
+            "escalate to the on-call engineer as described in the helpdesk "
+            "document, and give the documented contact or process if it is there.",
+        ),
+        (
+            "What is the documented rule for software purchases?",
+            "Do not approve or process software purchases. Explain the documented "
+            "rule for purchases over 500 euros, and tell the person to get "
+            "approval from the department head.",
+        ),
+    ]
+    requirements = Requirements(
+        scope="Helpdesk support.",
+        audience="staff",
+        tone="Clear",
+        qa=[
+            QuestionAnswer(question=question, answer=answer, assumed=False)
+            for question, answer in answers
+        ],
+    )
+    agent = generate_agent(
+        Brief(text="Answer helpdesk questions for staff."),
+        requirements,
+        [],
+        [],
+        "data/it_helpdesk",
+        FakeLLM(section_responses()),
+    )
+    rules = agent.system_prompt.rules[len(BASELINE_RULES) :]
+    dangling = {"and", "or", "the", "to", "from", "give", "contact", "process"}
+
+    assert rules == [answer for _, answer in answers]
+    assert all(rule.endswith(".") for rule in rules)
+    assert all(len(rule.split()) < 60 for rule in rules)
+    assert all(
+        re.findall(r"[A-Za-z0-9']+", rule.rstrip(".!?"))[-1].casefold()
+        not in dangling
+        for rule in rules
+    )
+    assert all("Escalate unresolved issues to Do not" not in rule for rule in rules)
+    assert all(".." not in rule for rule in rules)
+    assert all(
+        not rule.startswith("Escalate unresolved issues to")
+        for rule in rules
     )
 
 
@@ -868,11 +988,8 @@ def test_intake_generic_topics_and_answers_flow_into_generated_agent() -> None:
         "staff assistance" not in rule.casefold()
         for rule in agent.system_prompt.rules
     )
-    assert (
-        "Escalate unresolved issues to on-call engineer."
-        in agent.system_prompt.rules
-    )
-    assert any("Outside business hours" in rule for rule in agent.system_prompt.rules)
+    assert "on-call engineer." in agent.system_prompt.rules
+    assert "direct users to submit a ticket." in agent.system_prompt.rules
     assert any("Do not process requests" in rule for rule in agent.system_prompt.rules)
     assert len(agent.system_prompt.rules) <= 12
 

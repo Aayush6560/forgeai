@@ -279,6 +279,34 @@ def test_filename_heading_and_csv_columns_count_as_corpus_vocabulary() -> None:
     assert "credit rating" in updated.must_refuse
 
 
+def test_stemmed_topic_terms_match_stemmed_corpus_terms() -> None:
+    """Plural and singular forms use equivalent corpus-wide stemmed terms."""
+    for topic, text in (
+        ("password policies", "Password policy details are documented."),
+        ("response times", "The response time is recorded."),
+        ("response times", "Response times are recorded."),
+    ):
+        chunk = make_chunk(text)
+        grounds, _ = check_groundability(
+            make_requirements(topic),
+            make_index([chunk], [0.1]),
+            [chunk],
+            GroundFakeLLM(_always_no),
+        )
+        assert grounds[0].status != "UNSUPPORTED"
+
+    chunk = make_chunk("Employees receive annual leave.")
+    grounds, updated = check_groundability(
+        make_requirements("employee bonus"),
+        make_index([chunk], [0.1]),
+        [chunk],
+        GroundFakeLLM(_always_no),
+    )
+
+    assert grounds[0].status == "UNSUPPORTED"
+    assert updated.must_refuse == ["employee bonus"]
+
+
 def test_generic_topics_are_not_grounded_and_computation_needs_calculator() -> None:
     """Audience filler is discarded; computations require an enabled calculator."""
     chunk = make_chunk("General helpdesk information is available.")

@@ -799,8 +799,6 @@ def _stemmed_tokens(text: str) -> list[str]:
     """Return stemmed tokens while preserving BM25 term frequencies."""
     words: list[str] = []
     for token in _WORD_PATTERN.findall(text.casefold()):
-        if token in _TOPIC_STOPWORDS:
-            continue
         if token.endswith("ares") and len(token) > 4:
             token = token[:-1]
         elif token.endswith("ies") and len(token) > 4:
@@ -809,6 +807,8 @@ def _stemmed_tokens(text: str) -> list[str]:
             token = token[:-3]
         elif token.endswith("ed") and len(token) > 4:
             token = token[:-2]
+        elif token.endswith("mes") and len(token) > 4:
+            token = token[:-1]
         elif token.endswith("es") and len(token) > 4:
             token = token[:-2]
         elif (
@@ -817,7 +817,7 @@ def _stemmed_tokens(text: str) -> list[str]:
             and not token.endswith(("is", "ss", "us"))
         ):
             token = token[:-1]
-        if token:
+        if token and token not in _TOPIC_STOPWORDS:
             words.append(token)
     return words
 

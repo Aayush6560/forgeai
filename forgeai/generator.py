@@ -130,6 +130,12 @@ _PLACEHOLDER_ANSWER = re.compile(
     r"\b(?:tbd|placeholder|unknown|n/?a|none|skip)\b",
     re.IGNORECASE,
 )
+_DANGLING_END_WORDS = {
+    "and", "or", "the", "to", "from", "give", "contact", "process",
+}
+_ROLE_AUDIENCE_FILLER = _TOPIC_STOPWORDS | {
+    "assistant", "member", "members", "ours", "theirs", "yours", "mine",
+}
 
 _HTTP_DATA_PATTERN = re.compile(
     r"\b(?:weather|forecast|exchange rates?|currency rates?|current prices?|"
@@ -241,7 +247,7 @@ def generate_agent(
         "inventory": inventory_text,
     }
 
-    role = _deterministic_role(requirements, grounds)
+    role = _deterministic_role(brief, requirements, grounds)
 
     tone_response = _call_section(
         "gen_tone",
@@ -396,31 +402,38 @@ def _intake_answer_rules(requirements: Requirements) -> list[str]:
         answer = _clean_intake_answer(qa.answer)
         if not answer or _is_generic_topic(answer):
             continue
-        question = qa.question.casefold()
-        if re.search(r"\bescalat|\bwho\b.*\bcontact", question):
-            rule = f"Escalate unresolved issues to {answer}."
-        elif re.search(
-            r"out[- ]of[- ]hours|after hours|outside business hours",
-            question,
-        ):
-            rule = f"Outside business hours, {answer.rstrip('.!?')}."
-        elif "ticket" in answer.casefold() or re.search(
-            r"\bprocess requests?\b", answer, re.IGNORECASE
-        ):
-            rule = answer.rstrip(".!?") + "."
-        else:
-            rule = f"Follow this intake guidance: {answer.rstrip('.!?')}."
-        if len(rule.split()) > 29:
-            rule = " ".join(rule.split()[:29]).rstrip(".,;:") + "."
-        if not re.search(r"[\[\]{}<>]", rule):
+        rule = _complete_sentence_rule(answer)
+        if rule and not re.search(r"[\[\]{}<>]", rule):
             rules.append(rule)
     return rules
+
+
+def _complete_sentence_rule(text: str) -> str:
+    """Keep only whole, non-dangling sentences within the 60-word limit."""
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    kept: list[str] = []
+    word_count = 0
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        sentence = re.sub(r"[.!?]+$", ".", sentence)
+        if not re.search(r"[.!?]$", sentence):
+            sentence += "."
+        words = re.findall(r"[A-Za-z0-9']+", sentence)
+        if not words or words[-1].casefold() in _DANGLING_END_WORDS:
+            break
+        if word_count + len(words) >= 60:
+            break
+        kept.append(sentence)
+        word_count += len(words)
+    return " ".join(kept)
 
 
 def _clean_intake_answer(answer: str) -> str:
     """Remove filler and placeholder markers from an intake answer."""
     value = re.sub(r"[\[<{].*?[\]>}]", " ", answer)
-    value = " ".join(value.split()).strip(" .,:;!?")
+    value = " ".join(value.split()).strip(" \t,:;")
     value = re.sub(
         r"^(?:(?:we|our|their|my|the assistant|the|a|an|i|you)\s+)+",
         "",
@@ -433,7 +446,8 @@ def _clean_intake_answer(answer: str) -> str:
         value,
         flags=re.IGNORECASE,
     )
-    value = _ANSWER_FILLER.sub("", value).strip(" .,:;!?")
+    value = _ANSWER_FILLER.sub("", value).strip(" \t,:;")
+    value = re.sub(r"^(?:do not\s+){2,}", "Do not ", value, flags=re.IGNORECASE)
     if not value or _PLACEHOLDER_ANSWER.search(value):
         return ""
     return value
@@ -484,10 +498,11 @@ def _call_section(
 
 
 def _deterministic_role(
+    brief: Brief,
     requirements: Requirements,
     grounds: list[TopicGround],
 ) -> str:
-    """Build the role only from structured audience and grounded topic fields."""
+    """Build the role from the brief audience and grounded topic fields."""
     status_by_topic = {
         ground.topic.casefold(): ground.status for ground in grounds
     }
@@ -496,8 +511,9 @@ def _deterministic_role(
         for topic in requirements.must_answer
         if status_by_topic.get(topic.casefold()) in {"SUPPORTED", "PARTIAL"}
         and not _is_generic_topic(topic)
+        and not re.search(r"\bmembers?\b", topic, re.IGNORECASE)
     ]
-    audience = _normalize_role_audience(requirements.audience)
+    audience = _role_audience_from_brief(brief.text)
     if topics:
         topic_list = ", ".join(" ".join(topic.split()) for topic in topics)
         return (
@@ -679,6 +695,11 @@ def _valid_refusal(
     value = template.strip()
     if not value or len(value.split()) > 40:
         return False
+    if re.search(r"\b(?:contact or|or process|as described)\b", value, re.I):
+        return False
+    final_words = re.findall(r"[A-Za-z0-9']+", value.rstrip(".!?"))
+    if final_words and final_words[-1].casefold() in _DANGLING_END_WORDS:
+        return False
     if re.search(r"\bHR\b", value) and not re.search(r"\bHR\b", " ".join([requirements.scope, requirements.audience, *requirements.assumptions, *requirements.open_gaps]), re.IGNORECASE):
         return False
     if _contains_refusal_placeholder(value):
@@ -700,15 +721,26 @@ def _contains_refusal_placeholder(template: str) -> bool:
     )
 
 
+def _role_audience_from_brief(brief: str) -> str:
+    """Extract the audience phrase after a brief's explicit 'for' clause."""
+    match = re.search(r"\bfor\s+([^.;!?]+)", brief, re.IGNORECASE)
+    if not match:
+        return "users"
+    audience = re.split(
+        r"\b(?:that|who|which|seeking|looking|needing|wanting|to help)\b",
+        match.group(1),
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    return _normalize_role_audience(audience)
+
+
 def _normalize_role_audience(audience: str) -> str:
-    """Trim elaboration and limit the role audience to four words."""
+    """Remove possessives and pronouns while retaining audience nouns."""
     value = " ".join(audience.split())
-    marker = _AUDIENCE_CUT_MARKER.search(value)
-    if marker:
-        value = value[: marker.start()]
     words = [
         word for word in value.strip(" ,").split()
-        if word.casefold() not in _GENERIC_TOPIC_WORDS
+        if word.casefold() not in _ROLE_AUDIENCE_FILLER
     ]
     return " ".join(words[:4]) or "users"
 
@@ -782,28 +814,11 @@ def _contains_document_label(
 
 
 def _fallback_refusal(requirements: Requirements) -> str:
-    """Return a generic refusal with a deterministic escalation contact."""
-    requirement_text = " ".join(
-        [
-            requirements.scope,
-            requirements.audience,
-            requirements.tone,
-            *requirements.must_answer,
-            *requirements.must_refuse,
-            *requirements.assumptions,
-            *requirements.open_gaps,
-            *(qa.question for qa in requirements.qa),
-            *(qa.answer for qa in requirements.qa),
-        ]
-    )
-    contact = (
-        "HR"
-        if re.search(r"\bHR\b", requirement_text, re.IGNORECASE)
-        else "the relevant team"
-    )
+    """Return the deterministic topic-neutral fallback refusal."""
+    del requirements
     return (
         "I can't answer that from the available documents. For anything they "
-        f"don't cover, please contact {contact}."
+        "don't cover, please contact the relevant team."
     )
 
 
