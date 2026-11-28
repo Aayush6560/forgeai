@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,7 @@ from forgeai.config import VERIFY_MODEL
 from forgeai.ingest.chunker import Chunk
 from forgeai.ingest.index import HybridIndex, ScoredChunk
 from forgeai.llm import LLM, load_prompt
-from forgeai.schemas import Requirements, TopicGround
+from forgeai.schemas import Requirements, ToolSpec, TopicGround
 
 logger = logging.getLogger(__name__)
 CORPUS_UNSUPPORTED_RELEVANCE_THRESHOLD = 0.45
@@ -36,11 +37,17 @@ _GENERIC_TOPIC_WORDS = {
     "rule", "rules", "guideline", "guidelines", "requirement", "requirements",
     "procedure", "procedures", "process", "priority", "priorities", "standard", "standards", "detail", "details",
 }
-_COMPUTATION_TERMS = {
-    "calculate", "compute", "total", "sum", "cost", "discount",
-    "percentage", "convert", "conversion", "average",
+_GENERIC_TOPIC_WORDS |= {
+    "our", "we", "staff", "employee", "employees", "user", "users", "team",
+    "teams", "company", "companies", "assistant", "assistance", "support",
+    "questions", "people", "us", "you", "they", "them", "a", "an", "the",
+    "of", "to", "for", "and", "or", "in", "on", "with", "as", "at", "by",
+    "from",
 }
-_COMPUTATION_CONTEXT_TERMS = {"order"}
+_COMPUTATION_WORD_PATTERN = re.compile(
+    r"\b(?:calculate|compute|totals?|sums?|prices?|costs?|estimate|convert)\b",
+    re.IGNORECASE,
+)
 
 
 class _ProbeQueries(BaseModel):
@@ -92,6 +99,7 @@ def check_groundability(
     chunks: list[Chunk],
     llm: LLM,
     *,
+    selected_tools: Sequence[ToolSpec] = (),
     debug_out_dir: str | Path | None = None,
 ) -> tuple[list[TopicGround], Requirements]:
     """Verify all required topics and update requirements with evidence results."""
@@ -111,7 +119,11 @@ def check_groundability(
         else set()
     )
     for topic in requirements.must_answer:
-        if _is_computation_capability(topic):
+        if _is_generic_topic(topic) and not is_computation_capability(
+            topic, selected_tools
+        ):
+            continue
+        if is_computation_capability(topic, selected_tools):
             grounds.append(
                 TopicGround(
                     topic=topic,
@@ -218,11 +230,13 @@ def check_groundability(
         topic
         for topic in requirements.must_answer
         if topic.casefold() not in unsupported
+        and not _is_generic_topic(topic)
     ]
     must_refuse = [
         topic
         for topic in requirements.must_refuse
-        if not _is_computation_capability(topic)
+        if not _is_generic_topic(topic)
+        and not is_computation_capability(topic, selected_tools)
     ]
     open_gaps = list(requirements.open_gaps)
     if verifier_unreliable:
@@ -232,7 +246,8 @@ def check_groundability(
         )
     for ground in grounds:
         if ground.status == "UNSUPPORTED":
-            must_refuse = _append_unique(must_refuse, ground.topic)
+            if not _is_generic_topic(ground.topic):
+                must_refuse = _append_unique(must_refuse, ground.topic)
             open_gaps = _append_unique(
                 open_gaps,
                 f"Brief asks for '{ground.topic}' but the documents contain no supporting information",
@@ -861,25 +876,19 @@ def _topic_keywords(topic: str) -> set[str]:
     return _stemmed_words(topic) - generic_words
 
 
-def _is_computation_capability(topic: str) -> bool:
-    """Recognize calculation requests that do not depend on document facts."""
-    terms = _stemmed_words(topic)
-    generic_words = set().union(
-        *(_stemmed_words(word) for word in _GENERIC_TOPIC_WORDS)
-    )
-    distinctive_terms = terms - generic_words
-    computation_terms = (
-        _COMPUTATION_TERMS
-        | (terms & generic_words & _COMPUTATION_TERMS)
-    )
-    if not distinctive_terms:
-        return bool(computation_terms)
-    if distinctive_terms.issubset(_COMPUTATION_TERMS):
-        return True
+def _is_generic_topic(topic: str) -> bool:
+    """Return whether a topic contains no distinctive content terms."""
+    return not _topic_keywords(topic)
+
+
+def is_computation_capability(
+    topic: str,
+    selected_tools: Sequence[ToolSpec],
+) -> bool:
+    """Require both a computation word and an enabled calculator tool."""
     return (
-        "total" in distinctive_terms
-        and distinctive_terms - _COMPUTATION_TERMS
-        <= _COMPUTATION_CONTEXT_TERMS
+        any(tool.name == "calculator" for tool in selected_tools)
+        and bool(_COMPUTATION_WORD_PATTERN.search(topic))
     )
 
 

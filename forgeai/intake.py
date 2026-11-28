@@ -104,16 +104,23 @@ _GENERIC_DOCUMENT_TERMS = {
     "when", "where", "which", "while", "who", "whom", "why", "will", "with",
     "would", "your",
 }
+_GENERIC_AUDIENCE_TOPIC_TERMS = {
+    "our", "your", "their", "my", "we", "us", "you", "they", "them",
+    "employee", "employees", "user", "users", "staff", "team", "teams",
+    "company", "companies", "assistant", "assistance", "help", "support",
+    "questions", "people", "a", "an", "the", "of", "to", "for", "and",
+    "or", "in", "on", "with", "as", "at", "by", "from",
+}
 _GENERIC_REFUSAL_TERMS = _GENERIC_DOCUMENT_TERMS | {
     "anything", "covered", "outside", "question", "questions", "request",
     "requests", "topic", "topics", "unsupported",
-}
+} | _GENERIC_AUDIENCE_TOPIC_TERMS
 _PLACEHOLDER_LIST_ITEMS = {"none", "n/a", "nothing"}
-_GENERIC_SCOPE_TOPIC_TERMS = {
+_GENERIC_SCOPE_TOPIC_TERMS = _GENERIC_DOCUMENT_TERMS | _GENERIC_AUDIENCE_TOPIC_TERMS | {
     "answer", "answers", "general", "hr", "human", "policy", "policies",
     "question", "questions", "query", "queries", "resource", "resources",
 }
-_BRIEF_COVERAGE_GENERIC_TERMS = _GENERIC_DOCUMENT_TERMS | {
+_BRIEF_COVERAGE_GENERIC_TERMS = _GENERIC_DOCUMENT_TERMS | _GENERIC_AUDIENCE_TOPIC_TERMS | {
     "answer", "answers", "also", "assistant", "employee", "employees",
     "get", "gets", "got", "help", "include", "including", "need", "people",
     "person", "provide", "receive", "received", "receives", "should", "shore",
@@ -684,9 +691,12 @@ def _missing_brief_clause_topics(
             if not words or known_words.intersection(words):
                 continue
             candidate = " ".join(_longest_content_run(clause)[:6])
-            if candidate and candidate.casefold() not in {
-                item.casefold() for item in additions
-            }:
+            if (
+                candidate
+                and not _is_generic_scope_topic(candidate, "")
+                and candidate.casefold()
+                not in {item.casefold() for item in additions}
+            ):
                 additions.append(candidate)
                 known_words.update(_topic_tokens(candidate))
     return additions
@@ -1121,6 +1131,7 @@ def _postprocess_requirements(
             max_words=MAX_MUST_ANSWER_TOPICS,
         )
         if not any(_topic_duplicate(item, topic) for topic in must_answer)
+        and not _is_generic_scope_topic(item, "")
     ]
     qa_text = {
         text.casefold()
@@ -1174,6 +1185,8 @@ def _supported_refusals(
     supported: list[str] = []
     for item in items:
         normalized = item.casefold()
+        if _is_generic_scope_topic(item, ""):
+            continue
         if "legal advice" in normalized:
             supported.append(item)
             continue

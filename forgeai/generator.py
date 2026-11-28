@@ -10,6 +10,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from forgeai.config import GEN_MODEL
+from forgeai.groundability import is_computation_capability
 from forgeai.llm import LLM, load_prompt
 from forgeai.schemas import (
     AgentDef,
@@ -114,6 +115,21 @@ _TOPIC_STOPWORDS = {
     "you",
     "your",
 }
+_GENERIC_TOPIC_WORDS = _TOPIC_STOPWORDS | {
+    "answer", "answers", "assistant", "assistance", "company", "companies",
+    "employee", "employees", "help", "people", "question", "questions",
+    "staff", "support", "team", "teams", "user", "users", "us", "they",
+    "them", "we", "our",
+}
+_ANSWER_FILLER = re.compile(
+    r"^(?:(?:we|i|you|the assistant)\s+)?"
+    r"(?:(?:would like|want|need|please|ideally|basically|just)\s+)+",
+    re.IGNORECASE,
+)
+_PLACEHOLDER_ANSWER = re.compile(
+    r"\b(?:tbd|placeholder|unknown|n/?a|none|skip)\b",
+    re.IGNORECASE,
+)
 
 _HTTP_DATA_PATTERN = re.compile(
     r"\b(?:weather|forecast|exchange rates?|currency rates?|current prices?|"
@@ -192,7 +208,25 @@ def generate_agent(
     llm: LLM,
     name: str | None = None,
 ) -> AgentDef:
-    """Generate an agent definition, using safe defaults whenever a call fails."""
+    """Generate an agent definition and derive its name from the docs folder."""
+    tools, rejected_tools = _select_tools(
+        brief,
+        requirements,
+        inventory,
+        llm,
+    )
+    requirements = _filter_generic_requirements(requirements, tools)
+    grounds = [
+        ground
+        for ground in grounds
+        if not _is_generic_topic(ground.topic)
+        or is_computation_capability(ground.topic, tools)
+    ]
+    requirements, grounds = _promote_computation_grounds(
+        requirements,
+        grounds,
+        tools,
+    )
     inventory_text = _yaml_text(
         [item.model_dump(mode="json") for item in inventory]
     )
@@ -234,35 +268,12 @@ def generate_agent(
     )
 
     baseline_rules = list(BASELINE_RULES)
-    generated_rules = _grounding_rules(grounds)
-
-    tools, rejected_tools = _select_tools(
-        brief,
-        requirements,
-        inventory,
-        llm,
-    )
+    generated_rules = [
+        *_intake_answer_rules(requirements),
+        *_grounding_rules(grounds),
+    ]
     retrieval = _retrieval_config(inventory)
-    if name and name.strip():
-        if _contains_name_filler(name):
-            candidate_name = _deterministic_grounded_name(
-                grounds,
-                inventory,
-                requirements,
-            )
-        else:
-            candidate_name = _short_kebab_name(name)
-    else:
-        candidate_name = _deterministic_grounded_name(
-            grounds,
-            inventory,
-            requirements,
-        )
-    agent_name = (
-        _audience_fallback_name(requirements)
-        if _contains_banned_topic_word(candidate_name, requirements.must_refuse)
-        else candidate_name
-    )
+    agent_name = _document_domain_name(docs_path)
     return AgentDef(
         name=agent_name,
         version=1,
@@ -270,7 +281,7 @@ def generate_agent(
         doc_path=_relative_path_from_base(docs_path, Path.cwd()),
         system_prompt=SystemPrompt(
             role=role,
-            rules=[*baseline_rules, *generated_rules],
+            rules=_unique_rules([*baseline_rules, *generated_rules])[:12],
             tone=tone,
             refusal_template=refusal_template,
             must_refuse=list(requirements.must_refuse),
@@ -288,6 +299,167 @@ def generate_agent(
             max_words=150,
         ),
     )
+
+
+def _filter_generic_requirements(
+    requirements: Requirements,
+    tools: list[ToolSpec],
+) -> Requirements:
+    """Keep audience/help filler out of topics and refusal instructions."""
+    def keep(topic: str) -> bool:
+        return (
+            not _is_generic_topic(topic)
+            or is_computation_capability(topic, tools)
+        )
+
+    return requirements.model_copy(
+        update={
+            "must_answer": [
+                topic for topic in requirements.must_answer if keep(topic)
+            ],
+            "must_refuse": [
+                topic
+                for topic in requirements.must_refuse
+                if not _is_generic_topic(topic)
+            ],
+        }
+    )
+
+
+def _is_generic_topic(topic: str) -> bool:
+    """Return whether a topic contains no words beyond audience/filler terms."""
+    words = set(_raw_words(topic))
+    return not words or words.issubset(_GENERIC_TOPIC_WORDS)
+
+
+def _promote_computation_grounds(
+    requirements: Requirements,
+    grounds: list[TopicGround],
+    tools: list[ToolSpec],
+) -> tuple[Requirements, list[TopicGround]]:
+    """Treat calculator-backed computations as capabilities, not document facts."""
+    computation_topics = {
+        ground.topic.casefold()
+        for ground in grounds
+        if is_computation_capability(ground.topic, tools)
+    }
+    if not computation_topics:
+        return requirements, grounds
+
+    promoted = [
+        ground.model_copy(
+            update={
+                "status": "SUPPORTED",
+                "reason": (
+                    "computation capability (needs a calculator tool, not "
+                    "document text)"
+                ),
+                "best_score": 0.0,
+                "evidence_quote": "",
+                "chunk_id": "",
+            }
+        )
+        if ground.topic.casefold() in computation_topics
+        else ground
+        for ground in grounds
+    ]
+    return (
+        requirements.model_copy(
+            update={
+                "must_answer": list(
+                    dict.fromkeys(
+                        [
+                            *requirements.must_answer,
+                            *[
+                                ground.topic
+                                for ground in promoted
+                                if ground.topic.casefold() in computation_topics
+                            ],
+                        ]
+                    )
+                ),
+                "must_refuse": [
+                    topic
+                    for topic in requirements.must_refuse
+                    if topic.casefold() not in computation_topics
+                ],
+            }
+        ),
+        promoted,
+    )
+
+
+def _intake_answer_rules(requirements: Requirements) -> list[str]:
+    """Turn answered intake clarifications into concise deterministic rules."""
+    rules: list[str] = []
+    for qa in requirements.qa:
+        answer = _clean_intake_answer(qa.answer)
+        if not answer or _is_generic_topic(answer):
+            continue
+        question = qa.question.casefold()
+        if re.search(r"\bescalat|\bwho\b.*\bcontact", question):
+            rule = f"Escalate unresolved issues to {answer}."
+        elif re.search(
+            r"out[- ]of[- ]hours|after hours|outside business hours",
+            question,
+        ):
+            rule = f"Outside business hours, {answer.rstrip('.!?')}."
+        elif "ticket" in answer.casefold() or re.search(
+            r"\bprocess requests?\b", answer, re.IGNORECASE
+        ):
+            rule = answer.rstrip(".!?") + "."
+        else:
+            rule = f"Follow this intake guidance: {answer.rstrip('.!?')}."
+        if len(rule.split()) > 29:
+            rule = " ".join(rule.split()[:29]).rstrip(".,;:") + "."
+        if not re.search(r"[\[\]{}<>]", rule):
+            rules.append(rule)
+    return rules
+
+
+def _clean_intake_answer(answer: str) -> str:
+    """Remove filler and placeholder markers from an intake answer."""
+    value = re.sub(r"[\[<{].*?[\]>}]", " ", answer)
+    value = " ".join(value.split()).strip(" .,:;!?")
+    value = re.sub(
+        r"^(?:(?:we|our|their|my|the assistant|the|a|an|i|you)\s+)+",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(
+        r"^(?:(?:should|would|could|please|ideally|basically|just|like|want|need)\s+)+",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = _ANSWER_FILLER.sub("", value).strip(" .,:;!?")
+    if not value or _PLACEHOLDER_ANSWER.search(value):
+        return ""
+    return value
+
+
+def _unique_rules(rules: list[str]) -> list[str]:
+    """Preserve first occurrence while removing duplicate rule text."""
+    output: list[str] = []
+    seen: set[str] = set()
+    for rule in rules:
+        normalized = " ".join(rule.split()).casefold()
+        if normalized and normalized not in seen:
+            output.append(rule)
+            seen.add(normalized)
+    return output
+
+
+def _document_domain_name(docs_path: str | Path) -> str:
+    """Build the agent name from its document folder rather than its topics."""
+    folder_name = Path(str(docs_path).replace("\\", "/")).name
+    words = _name_words(folder_name)
+    if not words:
+        return "docs-assistant"
+    if words[-1] == "assistant":
+        words = words[:-1]
+    return "-".join([*(words[:3] or ["docs"]), "assistant"])
 
 
 def _call_section(
@@ -323,6 +495,7 @@ def _deterministic_role(
         topic
         for topic in requirements.must_answer
         if status_by_topic.get(topic.casefold()) in {"SUPPORTED", "PARTIAL"}
+        and not _is_generic_topic(topic)
     ]
     audience = _normalize_role_audience(requirements.audience)
     if topics:
@@ -376,6 +549,8 @@ def _grounding_rules(grounds: list[TopicGround]) -> list[str]:
     """Create all topic-specific answer restrictions deterministically."""
     rules: list[str] = []
     for ground in grounds:
+        if _is_generic_topic(ground.topic):
+            continue
         if ground.status == "UNSUPPORTED":
             rule = (
                 f"Do not answer questions about {ground.topic}; "
@@ -531,7 +706,11 @@ def _normalize_role_audience(audience: str) -> str:
     marker = _AUDIENCE_CUT_MARKER.search(value)
     if marker:
         value = value[: marker.start()]
-    return " ".join(value.strip(" ,").split()[:4]) or "users"
+    words = [
+        word for word in value.strip(" ,").split()
+        if word.casefold() not in _GENERIC_TOPIC_WORDS
+    ]
+    return " ".join(words[:4]) or "users"
 
 
 def _tokens(text: str) -> list[str]:

@@ -13,10 +13,12 @@ from forgeai.generator import (
     save_agent,
 )
 from forgeai.llm import FakeLLM
+from forgeai.intake import write_requirements
 from forgeai.runner import AgentRunner
 from forgeai.schemas import (
     Brief,
     DocInventoryItem,
+    QuestionAnswer,
     Requirements,
     TopicGround,
 )
@@ -287,9 +289,9 @@ def test_llm_failure_still_returns_valid_agent_and_save_yaml(tmp_path: Path) -> 
         name=None,
     )
 
-    assert agent.name == "shore-staff-assistant"
+    assert agent.name == "policies-assistant"
     assert agent.system_prompt.role == (
-        "An assistant for Shore staff that answers questions using only the "
+        "An assistant for Shore that answers questions using only the "
         "provided documents. It declines anything the documents do not cover."
     )
     assert agent.system_prompt.tone == "professional and helpful"
@@ -563,7 +565,7 @@ def test_name_with_must_refuse_topic_uses_audience_fallback() -> None:
         name="Bonus Helper",
     )
 
-    assert agent.name == "shore-staff-assistant"
+    assert agent.name == "hr-assistant"
 
 
 def test_grounding_rules_are_deterministic_and_contain_no_status_labels() -> None:
@@ -607,8 +609,8 @@ def test_grounding_rules_are_deterministic_and_contain_no_status_labels() -> Non
     )
 
 
-def test_name_is_normalized_to_short_kebab_case() -> None:
-    """A deterministic source-derived name obeys the name bounds."""
+def test_name_comes_from_document_folder() -> None:
+    """The document folder, not grounded topics, determines the agent name."""
     agent = generate_agent(
         Brief(text="Answer leave questions for shore staff."),
         make_requirements(["leave policy"]),
@@ -624,7 +626,7 @@ def test_name_is_normalized_to_short_kebab_case() -> None:
         FakeLLM(section_responses()),
     )
 
-    assert agent.name == "annual-leave-assistant"
+    assert agent.name == "hr-assistant"
     parts = agent.name.split("-")
     assert parts[-1] == "assistant"
     assert len(parts[:-1]) <= 3
@@ -670,7 +672,7 @@ def test_role_is_deterministic_and_uses_only_grounded_topics() -> None:
     )
 
     assert agent.system_prompt.role == (
-        "An assistant for Shore staff that answers questions about leave policy, "
+        "An assistant for Shore that answers questions about leave policy, "
         "travel and expenses using only the provided documents. It declines "
         "anything the documents do not cover."
     )
@@ -700,7 +702,7 @@ def test_role_audience_is_trimmed_to_four_words() -> None:
     )
 
     assert agent.system_prompt.role.startswith(
-        "An assistant for senior regional shore staff that answers"
+        "An assistant for senior regional shore that answers"
     )
 
 
@@ -782,7 +784,97 @@ def test_name_with_brief_fillers_uses_supported_topic_source() -> None:
         name="I Need an Assistant",
     )
 
-    assert agent.name == "annual-leave-assistant"
+    assert agent.name == "hr-assistant"
+
+
+def test_intake_generic_topics_and_answers_flow_into_generated_agent() -> None:
+    """Generic audience topics are dropped and answered intake guidance survives."""
+    brief = Brief(text="I need an assistant for our staff.")
+    inventory = [
+        DocInventoryItem(
+            path="helpdesk.txt",
+            type="txt",
+            n_chars=200,
+            headings=["IT Helpdesk"],
+            summary="IT helpdesk procedures.",
+        ),
+        DocInventoryItem(
+            path="security.txt",
+            type="txt",
+            n_chars=150,
+            headings=["Account Security"],
+            summary="Account security guidance.",
+        ),
+    ]
+    qa = [
+        QuestionAnswer(
+            question="Who should unresolved issues be escalated to?",
+            answer="the on-call engineer",
+            assumed=False,
+        ),
+        QuestionAnswer(
+            question="What should happen outside business hours?",
+            answer="we should direct users to submit a ticket",
+            assumed=False,
+        ),
+        QuestionAnswer(
+            question="Should requests be processed?",
+            answer="Do not process requests; direct users to a ticket",
+            assumed=False,
+        ),
+        QuestionAnswer(
+            question="What tone should responses use?",
+            answer="Clear and concise",
+            assumed=False,
+        ),
+    ]
+
+    def respond(messages, _model, schema, _temperature, _seed):
+        del messages
+        if schema.__name__ == "_IntakeTopicExtraction":
+            return {"brief_topics": ["our", "staff assistance"], "document_topics": []}
+        if schema is Requirements:
+            return {
+                "scope": "Help for our staff",
+                "audience": "our staff",
+                "tone": "Clear",
+                "must_answer": ["our", "staff assistance"],
+                "must_refuse": ["staff assistance"],
+            }
+        if schema.__name__ == "_ToneSection":
+            return {"tone": "Clear and concise"}
+        if schema.__name__ == "_RefusalSection":
+            return {"refusal_template": "Please consult the available guidance."}
+        raise AssertionError(f"Unexpected schema: {schema.__name__}")
+
+    llm = FakeLLM(respond)
+    requirements = write_requirements(brief, inventory, qa, llm)
+    agent = generate_agent(
+        brief,
+        requirements,
+        [],
+        inventory,
+        "data/it_helpdesk",
+        llm,
+    )
+
+    assert "our" not in requirements.must_answer
+    assert "staff assistance" not in requirements.must_answer
+    assert "staff assistance" not in requirements.must_refuse
+    assert "our" not in agent.name
+    assert agent.name == "it-helpdesk-assistant"
+    assert "staff assistance" not in agent.system_prompt.role.casefold()
+    assert all(
+        "staff assistance" not in rule.casefold()
+        for rule in agent.system_prompt.rules
+    )
+    assert (
+        "Escalate unresolved issues to on-call engineer."
+        in agent.system_prompt.rules
+    )
+    assert any("Outside business hours" in rule for rule in agent.system_prompt.rules)
+    assert any("Do not process requests" in rule for rule in agent.system_prompt.rules)
+    assert len(agent.system_prompt.rules) <= 12
 
 
 def test_saved_doc_path_resolves_from_yaml_when_loaded_elsewhere(

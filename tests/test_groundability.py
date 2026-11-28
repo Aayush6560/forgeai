@@ -12,7 +12,7 @@ from forgeai.config import GEN_MODEL
 from forgeai.ingest.chunker import Chunk
 from forgeai.ingest.index import HybridIndex, ScoredChunk
 from forgeai.llm import FakeLLM
-from forgeai.schemas import Requirements, TopicGround
+from forgeai.schemas import Requirements, ToolSpec, TopicGround
 
 
 def _topic_overlap(topic: str, sentence: str) -> bool:
@@ -264,6 +264,7 @@ def test_filename_heading_and_csv_columns_count_as_corpus_vocabulary() -> None:
         make_index(chunks, [0.2, 0.2]),
         chunks,
         GroundFakeLLM(_always_no),
+        selected_tools=[ToolSpec(name="calculator", why="test")],
     )
 
     by_topic = {ground.topic: ground for ground in grounds}
@@ -276,6 +277,37 @@ def test_filename_heading_and_csv_columns_count_as_corpus_vocabulary() -> None:
     assert by_topic["supplier payment terms"].status != "UNSUPPORTED"
     assert "order totals" not in updated.must_refuse
     assert "credit rating" in updated.must_refuse
+
+
+def test_generic_topics_are_not_grounded_and_computation_needs_calculator() -> None:
+    """Audience filler is discarded; computations require an enabled calculator."""
+    chunk = make_chunk("General helpdesk information is available.")
+    grounds, updated = check_groundability(
+        make_requirements("our", "staff assistance", "order totals"),
+        make_index([chunk], [0.1]),
+        [chunk],
+        GroundFakeLLM(_always_no),
+    )
+
+    assert [ground.topic for ground in grounds] == ["order totals"]
+    assert grounds[0].status == "UNSUPPORTED"
+    assert updated.must_refuse == ["order totals"]
+    assert "our" not in updated.must_answer
+    assert "staff assistance" not in updated.must_refuse
+
+    calculator_grounds, calculator_requirements = check_groundability(
+        make_requirements("order totals"),
+        make_index([chunk], [0.1]),
+        [chunk],
+        GroundFakeLLM(_always_no),
+        selected_tools=[ToolSpec(name="calculator", why="matched computation")],
+    )
+
+    assert calculator_grounds[0].status == "SUPPORTED"
+    assert calculator_grounds[0].reason == (
+        "computation capability (needs a calculator tool, not document text)"
+    )
+    assert calculator_requirements.must_refuse == []
 
 
 def test_corpus_keyword_guard_prevents_refusal_and_logs_error(
