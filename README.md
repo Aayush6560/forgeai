@@ -21,6 +21,19 @@ python -m pytest
 
 Models are configurable with `FORGE_GEN_MODEL`, `FORGE_JUDGE_MODEL`, `FORGE_VERIFY_MODEL`. Keep `FORGE_MAX_TOKENS` at 700 or more, or structured JSON gets truncated.
 
+## Run the API
+
+```powershell
+$env:FORGE_API_TOKEN = "change-me"; python -m uvicorn forgeai.api:app --port 8000
+```
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/chat `
+  -H "Authorization: Bearer change-me" `
+  -H "Content-Type: application/json" `
+  --data-raw '{"question":"What does the supplier policy say?"}'
+```
+
 ## Pipeline
 
 brief + docs -> intake -> groundability guard -> agent generation (tool selection) -> eval generation -> judge -> critic-optimizer loop (max 3) -> report
