@@ -90,7 +90,7 @@ Evaluation uses a subset of each eval set (19 cases for HR and ship spares, 16 f
 
 ## Rehearsal on an unseen brief: what it found
 
-Running the factory on a brief it had never seen exposed real defects, which were fixed and are covered by the 203-test suite:
+Running the factory on a brief it had never seen exposed real defects, which were fixed and are covered by the 209-test suite:
 
 - The guard marked "password rules" and "ticket priorities" UNSUPPORTED because the literal words "rules" and "priorities" were not in the documents, so the agent wrongly refused answerable questions. Generic words are now ignored.
 - The model wrote "please contact HR" for an IT brief. Validation now rejects an HR contact the requirements never mention.
@@ -106,7 +106,7 @@ Running the factory on a brief it had never seen exposed real defects, which wer
 - The optimizer's rule changes come from a curated rule library because the 3B model wrote poor rules. It rarely finds an improvement on small sets, and a high baseline score leaves it nothing to fix.
 - Many generated candidates fail oracle validation, so small corpora yield few answerable cases. Refusal cases can dominate the set, which inflates pass rates. Some generated questions are awkward, for example "What is my X?" for out-of-scope topics, and some key facts are sentence fragments.
 - Groundability is lexical and sentence-based. It can miss paraphrases and may keep a topic PARTIAL when the evidence is weak. This is the deliberate safe direction, because PARTIAL makes the agent state what is missing.
-- Agent names come from the first topic and can be misleading.
+- Agent names come from the document folder name; vague briefs can still produce generic topics.
 - Runs reuse a response cache, so a repeat run on the same inputs finishes in seconds and reproduces the same results.
 - No database layer. The HTTP API is a thin bearer-token wrapper over the chat runner.
 - Vague briefs make the generator invent topics from the documents; unsupported ones are refused, which is conservative but can over-refuse.
