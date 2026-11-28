@@ -445,7 +445,7 @@ def test_config_has_required_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         assert config.OLLAMA_HOST == "http://localhost:11434"
         assert config.LLM_TIMEOUT == 600.0
         assert config.NUM_CTX == 4096
-        assert config.MAX_TOKENS == 512
+        assert config.MAX_TOKENS == 700
 
     importlib.reload(config)
 
@@ -477,4 +477,5 @@ def test_fake_llm_callable_receives_each_attempt_without_network() -> None:
     assert fake.calls[0]["model"] == "scripted-model"
     assert fake.calls[0]["temperature"] == 0.25
     assert fake.calls[0]["seed"] == 17
+
 

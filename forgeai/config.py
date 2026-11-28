@@ -1,4 +1,4 @@
-"""Environment-backed defaults for local model and cache configuration."""
+﻿"""Environment-backed defaults for local model and cache configuration."""
 
 import os
 from pathlib import Path
@@ -41,4 +41,5 @@ def _positive_int(name: str, default: int) -> int:
 
 LLM_TIMEOUT = _positive_float("FORGE_LLM_TIMEOUT", 600.0)
 NUM_CTX = _positive_int("FORGE_NUM_CTX", 4096)
-MAX_TOKENS = _positive_int("FORGE_MAX_TOKENS", 512)
+MAX_TOKENS = _positive_int("FORGE_MAX_TOKENS", 700)
+
