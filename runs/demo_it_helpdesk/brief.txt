@@ -1,0 +1,1 @@
+﻿Build an internal IT helpdesk assistant for employees. It should answer questions about password rules, laptops, VPN access, ticket priorities and software requests, citing the policy documents. It should also advise on employment law disputes and recommend the best antivirus product on the market.

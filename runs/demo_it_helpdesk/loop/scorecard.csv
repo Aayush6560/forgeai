@@ -1,0 +1,4 @@
+iteration,split,pass_rate,grounded_rate,correct_rate,refusal_accuracy,fact_recall,format_rate,accepted
+0,dev,1.0,1.0,1.0,1.0,1.0,1.0,True
+final,dev,1.0,1.0,1.0,1.0,1.0,1.0,True
+final,holdout,1.0,1.0,1.0,1.0,1.0,1.0,True
