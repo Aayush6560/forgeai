@@ -1,4 +1,4 @@
-"""Offline tests for the Ollama client and prompt loader."""
+﻿"""Offline tests for the Ollama client and prompt loader."""
 
 import importlib
 import json
@@ -154,7 +154,7 @@ def test_chat_sends_json_schema_in_ollama_format_field(tmp_path: Path) -> None:
     assert answer == Answer(answer="ok")
     assert request_payloads[0]["format"] == Answer.model_json_schema()
     assert request_payloads[0]["options"]["num_ctx"] == 4096
-    assert request_payloads[0]["options"]["num_predict"] == 512
+    assert request_payloads[0]["options"]["num_predict"] == 700
 
 
 def test_chat_allows_context_and_output_limit_overrides(tmp_path: Path) -> None:
@@ -477,3 +477,4 @@ def test_fake_llm_callable_receives_each_attempt_without_network() -> None:
     assert fake.calls[0]["model"] == "scripted-model"
     assert fake.calls[0]["temperature"] == 0.25
     assert fake.calls[0]["seed"] == 17
+
