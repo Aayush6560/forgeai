@@ -109,6 +109,7 @@ Running the factory on a brief it had never seen exposed real defects, which wer
 - Agent names come from the first topic and can be misleading.
 - Runs reuse a response cache, so a repeat run on the same inputs finishes in seconds and reproduces the same results.
 - No database layer. The HTTP API is a thin bearer-token wrapper over the chat runner.
+- Vague briefs make the generator invent topics from the documents; unsupported ones are refused, which is conservative but can over-refuse.
 
 ## Development note
 
