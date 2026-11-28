@@ -1,4 +1,4 @@
-"""Resilient readers for supported source document formats."""
+﻿"""Resilient readers for supported source document formats."""
 
 import logging
 import re
@@ -122,7 +122,7 @@ def _load_text_file(
     """Decode a text file as UTF-8, falling back to Latin-1."""
     raw = file_path.read_bytes()
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         warnings.append("File is not UTF-8; decoded with Latin-1 replacement")
         text = raw.decode("latin-1", errors="replace")
@@ -184,7 +184,7 @@ def _load_table(
     if extension == ".csv":
         raw = file_path.read_bytes()
         try:
-            source = raw.decode("utf-8")
+            source = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
             source = raw.decode("latin-1", errors="replace")
             warnings.append("File is not UTF-8; decoded with Latin-1 replacement")
@@ -215,3 +215,4 @@ def _is_missing(value: object) -> bool:
         return bool(pd.isna(value))
     except (TypeError, ValueError):
         return False
+

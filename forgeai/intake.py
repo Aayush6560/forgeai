@@ -1,4 +1,4 @@
-"""Brief clarification, requirement synthesis, and intake persistence."""
+﻿"""Brief clarification, requirement synthesis, and intake persistence."""
 
 import logging
 import math
@@ -118,6 +118,7 @@ _BRIEF_COVERAGE_GENERIC_TERMS = _GENERIC_DOCUMENT_TERMS | {
     "get", "gets", "got", "help", "include", "including", "need", "people",
     "person", "provide", "receive", "received", "receives", "should", "shore",
     "staff", "tell", "tells", "they", "what", "will", "hr", "human",
+    "build", "create", "make", "design", "develop", "generate", "internal", "external", "best", "good",
     "question", "questions",
 }
 _TOPIC_IMPERATIVE_PREFIX = re.compile(
@@ -1277,3 +1278,5 @@ def _fallback_requirements(
         brief=brief,
         inventory=inventory,
     )
+
+

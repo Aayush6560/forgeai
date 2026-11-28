@@ -1,4 +1,4 @@
-"""Generate validated agent definitions from requirements and evidence."""
+﻿"""Generate validated agent definitions from requirements and evidence."""
 
 import logging
 import os
@@ -504,6 +504,8 @@ def _valid_refusal(
     value = template.strip()
     if not value or len(value.split()) > 40:
         return False
+    if re.search(r"\bHR\b", value) and not re.search(r"\bHR\b", " ".join([requirements.scope, requirements.audience, *requirements.assumptions, *requirements.open_gaps]), re.IGNORECASE):
+        return False
     if _contains_refusal_placeholder(value):
         return False
     banned_topics = [*requirements.must_refuse, *requirements.must_answer]
@@ -963,3 +965,4 @@ def load_agent(path: str | Path) -> AgentDef:
     agent = load_yaml(yaml_path, AgentDef)
     resolved_doc_path = resolve_doc_path(agent.doc_path, yaml_path)
     return agent.model_copy(update={"doc_path": str(resolved_doc_path)})
+

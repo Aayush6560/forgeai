@@ -1,4 +1,4 @@
-"""Generate source-verified evaluation cases from an agent's document corpus."""
+﻿"""Generate source-verified evaluation cases from an agent's document corpus."""
 
 import json
 import logging
@@ -476,7 +476,7 @@ def _choose_fact_sentence(
     return max(enumerate(sentences), key=lambda item: score(item[1], item[0]))[1]
 
 
-def _fact_bearing_sentences(chunk: Chunk, limit: int = 2) -> list[str]:
+def _fact_bearing_sentences(chunk: Chunk, limit: int = 6) -> list[str]:
     """Rank distinct source sentences and return up to ``limit`` fact-bearing ones."""
     ranked: list[tuple[tuple[int, int, int, int], str]] = []
     seen: set[str] = set()
@@ -567,7 +567,7 @@ def _generate_answerable_candidates(
         if chunk.id in attempted_chunk_ids:
             continue
         attempted_chunk_ids.add(chunk.id)
-        sentences = _fact_bearing_sentences(chunk, limit=2)
+        sentences = _fact_bearing_sentences(chunk, limit=6)
         if not sentences:
             dropped.append(f"{chunk.id}: no fact-bearing sentence was available")
             continue
@@ -2226,3 +2226,5 @@ def _group_drop_reason(reason: str) -> str:
             return label
     detail = re.sub(r"^[^:]+:\s*", "", reason)
     return detail or "Other"
+
+

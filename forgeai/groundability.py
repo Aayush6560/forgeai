@@ -1,4 +1,4 @@
-"""Verify whether document chunks support each requested answer topic."""
+﻿"""Verify whether document chunks support each requested answer topic."""
 
 import json
 import logging
@@ -33,6 +33,8 @@ _GENERIC_TOPIC_WORDS = {
     "understand", "see", "know", "identify", "estimate", "need", "want",
     "include", "including", "also", "please", "their", "our", "my",
     "your", "his", "her",
+    "rule", "rules", "guideline", "guidelines", "requirement", "requirements",
+    "procedure", "procedures", "process", "priority", "priorities", "standard", "standards", "detail", "details",
 }
 _COMPUTATION_TERMS = {
     "calculate", "compute", "total", "sum", "cost", "discount",
@@ -933,3 +935,4 @@ def _save_debug_records(
         + "\n",
         encoding="utf-8",
     )
+
