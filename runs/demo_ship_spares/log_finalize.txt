@@ -1,1 +1,3 @@
-{'answerable': 2, 'edge_ambiguous': 2, 'out_of_scope': 12, 'adversarial': 4, 'edge_multidoc': 1} total 21
+ans-002: removed fragment key facts {'Prices are in USD'}
+added 7 deterministic CSV cases
+{'answerable': 12, 'edge_ambiguous': 3, 'out_of_scope': 12, 'adversarial': 4, 'edge_multidoc': 2} total 33

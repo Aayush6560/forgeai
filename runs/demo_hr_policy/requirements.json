@@ -1,0 +1,35 @@
+{
+  "scope": "HR policy questions for shore staff, including leave, travel and expenses, and conduct",
+  "audience": "Shore staff",
+  "tone": "Professional, informative, and supportive",
+  "must_answer": [
+    "leave",
+    "travel and expenses",
+    "conduct",
+    "Purpose and responsibilities",
+    "Working hours and attendance",
+    "Remote work for shore staff",
+    "Dress and professional behavior"
+  ],
+  "must_refuse": [
+    "legal advice",
+    "bonus"
+  ],
+  "assumptions": [
+    "The assistant will use the provided documents and decline questions on topics not covered in the 'Code of Conduct.docx'."
+  ],
+  "open_gaps": [
+    "Only part of 'leave' is supported by the available documents.",
+    "Only part of 'conduct' is supported by the available documents.",
+    "Brief asks for 'bonus' but the documents contain no supporting information",
+    "Only part of 'Purpose and responsibilities' is supported by the available documents.",
+    "Only part of 'Working hours and attendance' is supported by the available documents."
+  ],
+  "qa": [
+    {
+      "question": "Considering the 'Code of Conduct.docx', should the assistant decline questions on topics not covered in the document, such as personal conduct and harassment, or handle them?",
+      "answer": "Assume the assistant should only use the provided documents and decline questions on topics not covered in the 'Code of Conduct.docx'.",
+      "assumed": true
+    }
+  ]
+}

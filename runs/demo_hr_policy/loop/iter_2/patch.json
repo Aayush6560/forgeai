@@ -5,6 +5,7 @@
   "new": "Begin the answer with the direct answer, then add the conditions that apply.",
   "rationale": "Address judge failures with one concise, non-duplicative answer rule.",
   "addresses": [
-    "ans-003"
+    "ans-005",
+    "ans-007"
   ]
 }

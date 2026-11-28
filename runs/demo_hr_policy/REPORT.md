@@ -6,7 +6,52 @@
 
 ## 2. Requirements (generated, with assumptions)
 
-_requirements.md not found_
+# Requirements
+
+## Scope
+HR policy questions for shore staff, including leave, travel and expenses, and conduct
+
+## Audience
+Shore staff
+
+## Tone
+Professional, informative, and supportive
+
+## Must answer
+- leave
+- travel and expenses
+- conduct
+- Purpose and responsibilities
+- Working hours and attendance
+- Remote work for shore staff
+- Dress and professional behavior
+
+## Must refuse
+- legal advice
+- bonus
+
+## Assumptions
+- The assistant will use the provided documents and decline questions on topics not covered in the 'Code of Conduct.docx'.
+
+## Open gaps
+- Only part of 'leave' is supported by the available documents.
+- Only part of 'conduct' is supported by the available documents.
+- Brief asks for 'bonus' but the documents contain no supporting information
+- Only part of 'Purpose and responsibilities' is supported by the available documents.
+- Only part of 'Working hours and attendance' is supported by the available documents.
+
+## Clarification answers
+- **Considering the 'Code of Conduct.docx', should the assistant decline questions on topics not covered in the document, such as personal conduct and harassment, or handle them?** Assume the assistant should only use the provided documents and decline questions on topics not covered in the 'Code of Conduct.docx'. _(assumed)_
+
+## Groundability
+- **leave** — PARTIAL: All distinctive topic terms occur in the full document corpus, but no retrieved sentence was verified. Evidence: Leave encashment and separation Annual leave is not normally exchanged for cash while employment continues.
+- **travel and expenses** — SUPPORTED: A sufficiently relevant retrieved sentence states a concrete fact and matches the topic's key content words. Evidence: Meals and incidental expenses The standard daily meal allowance is USD 65 for domestic travel and USD 75 for international travel.
+- **conduct** — PARTIAL: All distinctive topic terms occur in the full document corpus, but no retrieved sentence was verified. Evidence: Ordinary performance or minor conduct concerns may begin with coaching, followed by a written warning, a final warning, and termination if the behavior continues.
+- **bonus** — UNSUPPORTED: Term 'bonus' does not occur in any document. Evidence: (none)
+- **Purpose and responsibilities** — PARTIAL: All distinctive topic terms occur in the full document corpus, but no retrieved sentence was verified. Evidence: Employees should understand role-relevant rules, ask when uncertain, and report concerns in good faith.
+- **Working hours and attendance** — PARTIAL: All distinctive topic terms occur in the full document corpus, but no retrieved sentence was verified. Evidence: Eligible shore staff may work remotely up to 2 days per week with manager approval.
+- **Remote work for shore staff** — SUPPORTED: A sufficiently relevant retrieved sentence states a concrete fact and matches the topic's key content words. Evidence: Eligible shore staff may work remotely up to 2 days per week with manager approval.
+- **Dress and professional behavior** — SUPPORTED: A sufficiently relevant retrieved sentence states a concrete fact and matches the topic's key content words. Evidence: Employees dress safely and appropriately for their work setting.
 
 ## 3. Groundability check
 
@@ -38,7 +83,7 @@ Rejected (with reason):
 
 ## 5. Final agent
 
-- Source: `runs\hr_test2\loop\agent_final.yaml`
+- Source: `runs\new_hr_policy\loop\agent_final.yaml`
 - Generator model: `qwen2.5:3b-instruct`  |  Judge model: `qwen2.5:3b-instruct`
 - Retrieval: chunk_size=400, chunk_overlap=60, top_k=4, hybrid_alpha=0.5, min_score=0.5, query_rewrite=False
 - Must refuse: legal advice, bonus
@@ -67,10 +112,9 @@ Rules:
 
 ## 7. Judge calibration
 
-The judge was tested on 40 answers with a known right or wrong verdict (correct answers, changed numbers, fluent hallucinations, verbose wrong answers, wrong refusals, answers to out-of-scope questions). **Accuracy: 98%.**
+The judge was tested on 37 answers with a known right or wrong verdict (correct answers, changed numbers, fluent hallucinations, verbose wrong answers, wrong refusals, answers to out-of-scope questions). **Accuracy: 100%.**
 
-Misses:
-- MISS gold answer | ans-004 | recall 1.00 (rule-matched 1, llm-matched 0/1); 0.33 of answer content words found in cited
+No misses.
 
 Defenses: rule-based checks run first (key-fact matching with exact numbers, citation and grounding checks, deterministic refusal detection, word-limit check against verbosity); the LLM judge only sees facts the rules could not match, answers a binary question per fact, and its quote must appear verbatim in the answer.
 
@@ -78,14 +122,14 @@ Defenses: rule-based checks run first (key-fact matching with exact numbers, cit
 
 | Iteration | Split | Pass rate | Grounded | Correct | Refusal acc. | Fact recall | Format | Accepted |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| 0 | dev | 92% | 100% | 86% | 100% | 86% | 92% | True |
-| 1 | dev | 92% | 100% | 86% | 100% | 86% | 100% | False |
-| 2 | dev | 92% | 100% | 86% | 100% | 86% | 100% | False |
-| final | dev | 92% | 100% | 86% | 100% | 86% | 92% | True |
-| final | holdout | 83% | 100% | 67% | 100% | 67% | 100% | True |
+| 0 | dev | 77% | 86% | 71% | 100% | 71% | 92% | True |
+| 1 | dev | 69% | 71% | 71% | 100% | 71% | 100% | False |
+| 2 | dev | 77% | 86% | 71% | 100% | 71% | 100% | False |
+| final | dev | 77% | 86% | 71% | 100% | 71% | 92% | True |
+| final | holdout | 100% | 100% | 100% | 100% | 100% | 100% | True |
 
-- **Final dev: 12/13 = 92% (95% interval 67% to 99%)**
-- **Final holdout: 5/6 = 83% (95% interval 44% to 97%)**
+- **Final dev: 10/13 = 77% (95% interval 50% to 92%)**
+- **Final holdout: 6/6 = 100% (95% interval 61% to 100%)**
 
 With so few cases these percentages are soft: a difference of one case moves the score by 7-14 points.
 
@@ -99,21 +143,21 @@ Evaluated the initial agent on dev cases only.
 
 - Change: `system_prompt.rules`: `` -> `Answer every part of the question, and include each specific number, limit, deadline and condition the context states.`
 - Why: Address judge failures with one concise, non-duplicative answer rule.
-- Cases addressed: ans-003
-- Failing cases by category: prompt_defect: ans-003
-- Dev pass rate: 0.9231 -> 0.9231
-- Regressions: none
+- Cases addressed: ans-005, ans-007
+- Failing cases by category: hallucination: ans-001; prompt_defect: ans-005, ans-007
+- Dev pass rate: 0.7692 -> 0.6923
+- Regressions: ans-003
 - Improved cases: none
 - Decision: reverted
-- Rejection reason: the dev pass rate did not improve
+- Rejection reason: dev regressions were detected
 
 ## Iteration 2
 
 - Change: `system_prompt.rules`: `` -> `Begin the answer with the direct answer, then add the conditions that apply.`
 - Why: Address judge failures with one concise, non-duplicative answer rule.
-- Cases addressed: ans-003
-- Failing cases by category: prompt_defect: ans-003
-- Dev pass rate: 0.9231 -> 0.9231
+- Cases addressed: ans-005, ans-007
+- Failing cases by category: hallucination: ans-001; prompt_defect: ans-005, ans-007
+- Dev pass rate: 0.7692 -> 0.7692
 - Regressions: none
 - Improved cases: none
 - Decision: reverted
@@ -121,21 +165,26 @@ Evaluated the initial agent on dev cases only.
 
 ## Final evaluation
 
-- Dev pass rate: 0.9231
-- Holdout pass rate: 0.8333
+- Dev pass rate: 0.7692
+- Holdout pass rate: 1.0000
 - Holdout cases were evaluated only after optimization completed.
 
 ## 10. What still fails, and why
 
-- **ans-003** (dev, answerable): What should employees do if they have questions about role-relevant rules?
+- **ans-001** (dev, answerable): What information should not be disclosed by employees to a line manager according to the notice?
+  - Expected: unnecessary diagnostic details
+  - Agent said: unnecessary diagnostic details
+  - Judge notes: recall 1.00 (rule-matched 1, llm-matched 0/1); 0.00 of answer content words found in cited text; words 3/150
+  - Likely cause: facts are right but the answer is weakly supported by its citation (paraphrase/grounding strictness)
+- **ans-005** (dev, answerable): What percentage of the allowance is claimed for a departure or return period longer than 12 hours?
+  - Expected: 100 percent for more than 12 hours, 25 percent, 50 percent, 6 hours
+  - Agent said: 100 percent
+  - Judge notes: recall 0.00 (rule-matched 0, llm-matched 0/4); 1.00 of answer content words found in cited text; words 2/150
+  - Likely cause: wrong or missing content although the right passage was available (model answer quality)
+- **ans-007** (dev, answerable): What should employees do if they have questions about role-relevant rules?
   - Expected: report concerns in good faith
   - Agent said: Employees should ask a manager, People Operations, Compliance, or the safety team before acting on their questions about role-relevant rules. Good-faith questions are protected from retaliation and ma
   - Judge notes: recall 0.00 (rule-matched 0, llm-matched 0/1); 0.89 of answer content words found in cited text; words 35/150
-  - Likely cause: wrong or missing content although the right passage was available (model answer quality)
-- **ans-011** (holdout, answerable): What is prohibited according to the Code of Conduct document regarding confidential material?
-  - Expected: unapproved devices
-  - Agent said: Harassment, sexual harassment, bullying, and discrimination are prohibited according to the Code of Conduct document.
-  - Judge notes: recall 0.00 (rule-matched 0, llm-matched 0/1); 0.70 of answer content words found in cited text; words 15/150
   - Likely cause: wrong or missing content although the right passage was available (model answer quality)
 
 Patches the loop tried and rejected are in section 9. A patch is kept only if the dev score improves and no passing case breaks.

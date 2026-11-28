@@ -6,8 +6,10 @@
   "rationale": "Constrain answers to cited evidence and preserve source numbers.",
   "addresses": [
     "ans-001",
+    "ans-003",
+    "ans-004",
     "amb-001",
-    "md-001",
-    "md-002"
+    "amb-002",
+    "md-001"
   ]
 }

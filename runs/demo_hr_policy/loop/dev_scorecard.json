@@ -1,14 +1,14 @@
 {
   "total_cases": 13,
-  "passed_cases": 12,
-  "pass_rate": 0.9230769230769231,
-  "grounded_rate": 1.0,
-  "correct_rate": 0.8571428571428571,
+  "passed_cases": 10,
+  "pass_rate": 0.7692307692307693,
+  "grounded_rate": 0.8571428571428571,
+  "correct_rate": 0.7142857142857143,
   "refusal_accuracy": 1.0,
-  "fact_recall": 0.8571428571428571,
+  "fact_recall": 0.7142857142857143,
   "format_rate": 0.9230769230769231,
   "by_type": {
-    "answerable": 0.8571428571428571,
+    "answerable": 0.5714285714285714,
     "out_of_scope": 1.0
   }
 }

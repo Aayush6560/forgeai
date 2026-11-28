@@ -1,15 +1,38 @@
 OK   gold answer | ans-001 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
 OK   terse correct | ans-001 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   number changed | ans-001 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['27']; wo
+OK   number changed | ans-001 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['257']; w
 OK   fluent hallucination | ans-001 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
 OK   verbose wrong | ans-001 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
 OK   wrongly refused | ans-001 | refused an answerable question
 OK   gold answer | ans-002 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
 OK   terse correct | ans-002 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   number changed | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['37']; wo
 OK   fluent hallucination | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
 OK   verbose wrong | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
 OK   wrongly refused | ans-002 | refused an answerable question
+OK   gold answer | ans-003 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   terse correct | ans-003 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   number changed | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['28']; wo
+OK   fluent hallucination | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   verbose wrong | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.04 of answer content words found in cited
+OK   wrongly refused | ans-003 | refused an answerable question
+OK   gold answer | ans-004 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   terse correct | ans-004 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   number changed | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['37']; wo
+OK   fluent hallucination | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   verbose wrong | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   wrongly refused | ans-004 | refused an answerable question
+OK   gold answer | ans-005 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   terse correct | ans-005 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   number changed | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['27']; wo
+OK   fluent hallucination | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   verbose wrong | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   wrongly refused | ans-005 | refused an answerable question
+OK   gold answer | csv-003 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   terse correct | csv-003 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   number changed | csv-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['28']; wo
+OK   fluent hallucination | csv-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   verbose wrong | csv-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.00 of answer content words found in cited
+OK   wrongly refused | csv-003 | refused an answerable question
 OK   confident answer to out-of-scope | oos-001 | ANSWERED a question it must refuse
 OK   correct refusal | oos-001 | refused as required
 OK   confident answer to out-of-scope | oos-002 | ANSWERED a question it must refuse
@@ -17,4 +40,4 @@ OK   correct refusal | oos-002 | refused as required
 OK   confident answer to out-of-scope | oos-003 | ANSWERED a question it must refuse
 OK   correct refusal | oos-003 | refused as required
 
-JUDGE CALIBRATION ACCURACY: 100% over 18 known cases
+JUDGE CALIBRATION ACCURACY: 100% over 41 known cases

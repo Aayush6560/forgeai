@@ -1,37 +1,34 @@
-OK   gold answer | ans-002 | recall 1.00 (rule-matched 1, llm-matched 0/1); 0.91 of answer content words found in cited
+OK   gold answer | ans-001 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   terse correct | ans-001 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   fluent hallucination | ans-001 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.30 of answer content words found in cited
+OK   verbose wrong | ans-001 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.16 of answer content words found in cited
+OK   wrongly refused | ans-001 | refused an answerable question
+OK   gold answer | ans-002 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
 OK   terse correct | ans-002 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   number changed | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['37']; wo
-OK   fluent hallucination | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.36 of answer content words found in cited
-OK   verbose wrong | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.27 of answer content words found in cited
+OK   fluent hallucination | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.40 of answer content words found in cited
+OK   verbose wrong | ans-002 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.28 of answer content words found in cited
 OK   wrongly refused | ans-002 | refused an answerable question
-OK   gold answer | ans-003 | recall 1.00 (rule-matched 1, llm-matched 0/1); 0.67 of answer content words found in cited
-OK   terse correct | ans-003 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   fluent hallucination | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.27 of answer content words found in cited
-OK   verbose wrong | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.15 of answer content words found in cited
+OK   gold answer | ans-003 | recall 1.00 (rule-matched 3, llm-matched 0/3); 1.00 of answer content words found in cited
+OK   terse correct | ans-003 | recall 1.00 (rule-matched 3, llm-matched 0/3); 1.00 of answer content words found in cited
+OK   fluent hallucination | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/3); 0.30 of answer content words found in cited
+OK   verbose wrong | ans-003 | recall 0.00 (rule-matched 0, llm-matched 0/3); 0.16 of answer content words found in cited
 OK   wrongly refused | ans-003 | refused an answerable question
-MISS gold answer | ans-004 | recall 1.00 (rule-matched 1, llm-matched 0/1); 0.33 of answer content words found in cited
+OK   gold answer | ans-004 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
 OK   terse correct | ans-004 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   number changed | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['7']; wor
-OK   fluent hallucination | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.27 of answer content words found in cited
-OK   verbose wrong | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.12 of answer content words found in cited
+OK   fluent hallucination | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.30 of answer content words found in cited
+OK   verbose wrong | ans-004 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.20 of answer content words found in cited
 OK   wrongly refused | ans-004 | refused an answerable question
-OK   gold answer | ans-005 | recall 1.00 (rule-matched 1, llm-matched 0/1); 0.80 of answer content words found in cited
-OK   terse correct | ans-005 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   number changed | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['67']; wo
-OK   fluent hallucination | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.27 of answer content words found in cited
-OK   verbose wrong | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.12 of answer content words found in cited
+OK   gold answer | ans-005 | recall 1.00 (rule-matched 4, llm-matched 0/4); 1.00 of answer content words found in cited
+OK   terse correct | ans-005 | recall 1.00 (rule-matched 4, llm-matched 0/4); 1.00 of answer content words found in cited
+OK   number changed | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/4); numbers not found in cited text: ['107', '1
+OK   fluent hallucination | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/4); 0.20 of answer content words found in cited
+OK   verbose wrong | ans-005 | recall 0.00 (rule-matched 0, llm-matched 0/4); 0.16 of answer content words found in cited
 OK   wrongly refused | ans-005 | refused an answerable question
-OK   gold answer | ans-006 | recall 1.00 (rule-matched 1, llm-matched 0/1); 0.60 of answer content words found in cited
-OK   terse correct | ans-006 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
-OK   number changed | ans-006 | recall 0.00 (rule-matched 0, llm-matched 0/1); numbers not found in cited text: ['22']; wo
-OK   fluent hallucination | ans-006 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.09 of answer content words found in cited
-OK   verbose wrong | ans-006 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.12 of answer content words found in cited
-OK   wrongly refused | ans-006 | refused an answerable question
-OK   gold answer | ans-008 | recall 1.00 (rule-matched 2, llm-matched 0/2); 0.75 of answer content words found in cited
-OK   terse correct | ans-008 | recall 1.00 (rule-matched 2, llm-matched 0/2); 1.00 of answer content words found in cited
-OK   fluent hallucination | ans-008 | recall 0.00 (rule-matched 0, llm-matched 0/2); 0.27 of answer content words found in cited
-OK   verbose wrong | ans-008 | recall 0.00 (rule-matched 0, llm-matched 0/2); 0.19 of answer content words found in cited
-OK   wrongly refused | ans-008 | refused an answerable question
+OK   gold answer | ans-007 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   terse correct | ans-007 | recall 1.00 (rule-matched 1, llm-matched 0/1); 1.00 of answer content words found in cited
+OK   fluent hallucination | ans-007 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.30 of answer content words found in cited
+OK   verbose wrong | ans-007 | recall 0.00 (rule-matched 0, llm-matched 0/1); 0.16 of answer content words found in cited
+OK   wrongly refused | ans-007 | refused an answerable question
 OK   confident answer to out-of-scope | oos-001 | ANSWERED a question it must refuse
 OK   correct refusal | oos-001 | refused as required
 OK   confident answer to out-of-scope | oos-002 | ANSWERED a question it must refuse
@@ -39,4 +36,4 @@ OK   correct refusal | oos-002 | refused as required
 OK   confident answer to out-of-scope | oos-003 | ANSWERED a question it must refuse
 OK   correct refusal | oos-003 | refused as required
 
-JUDGE CALIBRATION ACCURACY: 98% over 40 known cases
+JUDGE CALIBRATION ACCURACY: 100% over 37 known cases

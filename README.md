@@ -74,11 +74,19 @@ Tool registry: `csv_lookup`, `calculator`, `current_date`, `http_api`. The gener
 
 ## Demos
 
-Each demo folder holds the agent definition, the generated eval set and its summary, calibration output, groundability debug data, per-iteration results, `loop/changelog.md`, run logs and `REPORT.md`.
+All three demos were produced by the same final code with `scripts/forge_build.py`. Each folder holds the requirements (`requirements.json`, `requirements.md`), the agent definition, the generated eval set and its summary, calibration output, groundability debug data, per-iteration results and scorecards, `loop/changelog.md`, run logs and `REPORT.md`.
 
-- **HR policy** (policy documents): see `runs/demo_hr_policy/REPORT.md`.
-- **Ship spares** (CSV catalogue plus supplier PDFs, synthesized by `scripts/make_ship_spares.py`): `csv_lookup` and `calculator` were selected, and the guard flagged legal advice and supplier credit ratings as not supported by the documents. Dev 9/13 (69%, 95% CI 42-87%), holdout 6/6 (95% CI 61-100%). Both optimizer patches were tried and reverted because neither improved dev.
-- **IT helpdesk** (unseen brief, text documents): built unattended in about 7 minutes after the fixes listed below. The eval set has 23 cases: 4 answerable, 2 ambiguous, 1 multi-document, 12 out-of-scope and 4 adversarial. The agent answered from the documents, for example password length, VPN approval and ticket response times, and refused employment-law and antivirus-recommendation questions. The loop ran on a 16-case subset with dev 11/11 (95% CI 74-100%) and holdout 5/5 (95% CI 57-100%). The corpus is tiny and over half the cases test refusals, so treat this as a smoke test of generality, not a quality measurement. No tools were attached, which is correct because the brief needs none.
+| Demo | Documents | Tools attached | Eval cases | Dev | Holdout |
+|---|---|---|---|---|---|
+| `runs/demo_hr_policy/` | Leave policy, travel and expenses policy (PDF), code of conduct (DOCX) | none | 29 | 10/13 (77%, 95% CI 50-92%) | 6/6 (100%, CI 61-100%) |
+| `runs/demo_ship_spares/` | Parts catalogue (CSV) plus two supplier-terms PDFs, synthesized by `scripts/make_ship_spares.py` | `csv_lookup`, `calculator` | 33 (7 built from CSV rows) | 7/13 (54%, CI 29-77%) | 4/6 (67%, CI 30-90%) |
+| `runs/demo_it_helpdesk/` | Two short text policies, an unseen brief | none | 23 | 11/11 (100%, CI 74-100%) | 5/5 (100%, CI 57-100%) |
+
+- **HR**: the guard flagged "bonus" and "legal advice" as unsupported, so the agent refuses them. No tools were attached, which is correct for a policy brief.
+- **Ship spares**: the factory attached `csv_lookup` and `calculator` and flagged "supplier credit rating" and "legal advice" as unsupported. This is the hardest demo, with deterministic CSV lookup and calculation cases, and the lowest score. `REPORT.md` lists which failures remain and why.
+- **IT helpdesk**: built unattended from a brief the factory had never seen. The corpus is tiny, and over half the cases test refusals, so treat the perfect score as a smoke test of generality, not a quality measurement.
+
+Evaluation uses a subset of each eval set (19 cases for HR and ship spares, 16 for IT helpdesk) because of CPU run time. Every iteration, patch and revert is logged in each demo's `loop/changelog.md`.
 
 ## Rehearsal on an unseen brief: what it found
 
@@ -89,16 +97,17 @@ Running the factory on a brief it had never seen exposed real defects, which wer
 - Verbs and adjectives from the brief ("build", "internal") became must-refuse topics and junk eval cases.
 - A byte-order mark in a text file leaked into evidence quotes. Documents are now decoded as `utf-8-sig`.
 - With few chunks, eval generation tried only two sentences per chunk and produced no answerable cases. It now tries more.
+- A fresh clone exposed a missing `openpyxl` dependency, which would have broken any `.xlsx` document, and the pipeline never saved the requirements files. Both are fixed.
 
 ## Limitations
 
-- Development used a 3B model on a CPU laptop (about 45 s per case), so eval subsets are small and the confidence intervals are wide. Treat pass rates as indicative, not precise.
-- A 3B model fails some answerable and multi-document cases. Reports list them instead of hiding them.
+- Development used a 3B model on a CPU laptop. A full run takes 7 to 40 minutes. Eval subsets are small, so the confidence intervals are wide. Treat pass rates as indicative, not precise.
+- A 3B model fails some answerable, CSV and multi-document cases. Reports list them instead of hiding them.
 - The optimizer's rule changes come from a curated rule library because the 3B model wrote poor rules. It rarely finds an improvement on small sets, and a high baseline score leaves it nothing to fix.
-- Small corpora yield few answerable cases because many generated questions fail oracle validation. Refusal cases can dominate the set, which inflates pass rates.
+- Many generated candidates fail oracle validation, so small corpora yield few answerable cases. Refusal cases can dominate the set, which inflates pass rates. Some generated questions are awkward, for example "What is my X?" for out-of-scope topics, and some key facts are sentence fragments.
 - Groundability is lexical and sentence-based. It can miss paraphrases and may keep a topic PARTIAL when the evidence is weak. This is the deliberate safe direction, because PARTIAL makes the agent state what is missing.
-- Some generated names and questions are awkward, for example the agent name comes from the first topic and some out-of-scope questions read like "What is my X?".
-- The HR demo was produced before the final generality fixes (tool-argument handling, CSV eval cases, groundability and refusal fixes). The ship-spares demo predates the groundability and refusal fixes. The IT helpdesk demo was produced after them.
+- Agent names come from the first topic and can be misleading.
+- Runs reuse a response cache, so a repeat run on the same inputs finishes in seconds and reproduces the same results.
 - No database layer. The HTTP API is a thin bearer-token wrapper over the chat runner.
 
 ## Development note
