@@ -1,4 +1,4 @@
-﻿# ForgeAI: the agent that builds agents
+# ForgeAI: the agent that builds agents
 
 Give ForgeAI a one-paragraph brief and a folder of documents. It interviews you (at most 5 questions), checks which parts of the brief the documents can actually support, builds a grounded agent, generates an eval set, judges the agent, improves it in a bounded critic-optimizer loop, and writes an honest report. The resulting agent runs in a generic chat runner.
 
@@ -78,7 +78,7 @@ All three demos were produced by the same final code with `scripts/forge_build.p
 
 | Demo | Documents | Tools attached | Eval cases | Dev | Holdout |
 |---|---|---|---|---|---|
-| `runs/demo_hr_policy/` | Leave policy, travel and expenses policy (PDF), code of conduct (DOCX) | none | 29 | 10/13 (77%, 95% CI 50-92%) | 6/6 (100%, CI 61-100%) |
+| `runs/demo_hr_policy/` | Leave policy, travel and expenses policy (PDF), code of conduct (DOCX), synthesized from the prompt in `data/synth_prompts/` | none | 29 | 10/13 (77%, 95% CI 50-92%) | 6/6 (100%, CI 61-100%) |
 | `runs/demo_ship_spares/` | Parts catalogue (CSV) plus two supplier-terms PDFs, synthesized by `scripts/make_ship_spares.py` | `csv_lookup`, `calculator` | 33 (7 built from CSV rows) | 7/13 (54%, CI 29-77%) | 4/6 (67%, CI 30-90%) |
 | `runs/demo_it_helpdesk/` | Two short text policies, an unseen brief | none | 23 | 11/11 (100%, CI 74-100%) | 5/5 (100%, CI 57-100%) |
 
