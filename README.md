@@ -1,4 +1,4 @@
-# ForgeAI: the agent that builds agents
+﻿# ForgeAI: the agent that builds agents
 
 Give ForgeAI a one-paragraph brief and a folder of documents. It interviews you (at most 5 questions), checks which parts of the brief the documents can actually support, builds a grounded agent, generates an eval set, judges the agent, improves it in a bounded critic-optimizer loop, and writes an honest report. The resulting agent runs in a generic chat runner.
 
@@ -8,6 +8,7 @@ Give ForgeAI a one-paragraph brief and a folder of documents. It interviews you 
 python -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -e .
 ollama pull qwen2.5:3b-instruct; ollama pull nomic-embed-text
+$env:FORGE_GEN_MODEL = "qwen2.5:3b-instruct"; $env:FORGE_VERIFY_MODEL = "qwen2.5:3b-instruct"; $env:FORGE_JUDGE_MODEL = "qwen2.5:3b-instruct"
 $env:PYTHONPATH = "."
 
 # build an agent end to end (unattended)
