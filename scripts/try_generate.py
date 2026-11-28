@@ -1,4 +1,4 @@
-"""Run intake, groundability, and agent generation on scratch documents."""
+﻿"""Run intake, groundability, and agent generation on scratch documents."""
 
 import argparse
 import sys
@@ -13,7 +13,7 @@ from forgeai.groundability import check_groundability
 from forgeai.ingest import chunk_documents, load_folder
 from forgeai.ingest.index import HybridIndex
 from forgeai.ingest.inventory import build_inventory
-from forgeai.intake import run_intake
+from forgeai.intake import run_intake, save_requirements
 from forgeai.llm import LLM
 from forgeai.schemas import Brief
 
@@ -94,9 +94,11 @@ def main(argv: list[str] | None = None) -> None:
             llm,
         )
 
+    save_requirements(requirements, output_dir, grounds)
     save_agent(agent, agent_path)
     print(agent_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
     main()
+

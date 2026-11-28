@@ -1,4 +1,4 @@
-[build-system]
+﻿[build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
@@ -20,6 +20,7 @@ dependencies = [
     "python-docx",
     "reportlab",
     "pandas",
+    "openpyxl",
     "fastapi",
     "uvicorn",
     "pytest",
@@ -37,3 +38,4 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
