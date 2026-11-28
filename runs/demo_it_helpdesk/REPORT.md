@@ -86,7 +86,7 @@ Rejected (with reason):
 
 ## 5. Final agent
 
-- Source: `runs\new_it_helpdesk\loop\agent_final.yaml`
+- Source: `runs\demo_it_helpdesk\loop\agent_final.yaml`
 - Generator model: `qwen2.5:3b-instruct`  |  Judge model: `qwen2.5:3b-instruct`
 - Retrieval: chunk_size=400, chunk_overlap=60, top_k=4, hybrid_alpha=0.5, min_score=0.5, query_rewrite=False
 - Must refuse: employment law disputes, antivirus product recommendations

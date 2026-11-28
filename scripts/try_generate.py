@@ -1,4 +1,4 @@
-﻿"""Run intake, groundability, and agent generation on scratch documents."""
+"""Run intake, groundability, and agent generation on scratch documents."""
 
 import argparse
 import sys
@@ -50,6 +50,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="DIR",
         help="Output directory (default: runs/scratch_gen).",
     )
+    parser.add_argument("--intake-mode", choices=["auto", "interactive"], default="auto", help="auto answers clarifying questions with model assumptions; interactive asks you (max 5).")
     return parser.parse_args(argv)
 
 
@@ -74,7 +75,7 @@ def main(argv: list[str] | None = None) -> None:
             brief,
             inventory,
             llm,
-            mode="auto",
+            mode=args.intake_mode,
         )
         chunks = chunk_documents(documents)
         index = HybridIndex(chunks, llm)

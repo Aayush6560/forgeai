@@ -82,7 +82,7 @@ Rejected (with reason):
 
 ## 5. Final agent
 
-- Source: `runs\new_ship_spares\loop\agent_final.yaml`
+- Source: `runs\demo_ship_spares\loop\agent_final.yaml`
 - Generator model: `qwen2.5:3b-instruct`  |  Judge model: `qwen2.5:3b-instruct`
 - Retrieval: chunk_size=100, chunk_overlap=0, top_k=5, hybrid_alpha=0.5, min_score=0.5, query_rewrite=False
 - Must refuse: legal advice, supplier credit rating
