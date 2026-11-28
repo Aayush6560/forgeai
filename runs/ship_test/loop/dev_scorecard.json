@@ -1,0 +1,16 @@
+{
+  "total_cases": 9,
+  "passed_cases": 8,
+  "pass_rate": 0.8888888888888888,
+  "grounded_rate": 0.6666666666666666,
+  "correct_rate": 0.6666666666666666,
+  "refusal_accuracy": 1.0,
+  "fact_recall": 0.8333333333333334,
+  "format_rate": 1.0,
+  "by_type": {
+    "answerable": 1.0,
+    "edge_ambiguous": 1.0,
+    "edge_multidoc": 0.0,
+    "out_of_scope": 1.0
+  }
+}

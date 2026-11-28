@@ -27,6 +27,18 @@ _TOPIC_STOPWORDS = {
     "to", "with", "question", "questions", "topic", "policy",
     "information", "document", "documents", "answer", "answers", "general",
 }
+_GENERIC_TOPIC_WORDS = {
+    "find", "check", "calculate", "compute", "explain", "tell", "give",
+    "show", "list", "get", "answer", "help", "provide", "look", "up",
+    "understand", "see", "know", "identify", "estimate", "need", "want",
+    "include", "including", "also", "please", "their", "our", "my",
+    "your", "his", "her",
+}
+_COMPUTATION_TERMS = {
+    "calculate", "compute", "total", "sum", "cost", "discount",
+    "percentage", "convert", "conversion", "average",
+}
+_COMPUTATION_CONTEXT_TERMS = {"order"}
 
 
 class _ProbeQueries(BaseModel):
@@ -84,12 +96,32 @@ def check_groundability(
     grounds: list[TopicGround] = []
     verification_failures: set[str] = set()
     debug_records: list[_GroundabilityDebug] = []
+    corpus_sources: list[str] = []
+    for chunk in chunks:
+        corpus_sources.extend((chunk.text, chunk.doc))
+        for metadata_key in ("heading", "columns"):
+            metadata_value = chunk.metadata.get(metadata_key)
+            if metadata_value:
+                corpus_sources.append(str(metadata_value))
     corpus_words = (
-        set().union(*(_stemmed_words(chunk.text) for chunk in chunks))
-        if chunks
+        set().union(*(_stemmed_words(source) for source in corpus_sources))
+        if corpus_sources
         else set()
     )
     for topic in requirements.must_answer:
+        if _is_computation_capability(topic):
+            grounds.append(
+                TopicGround(
+                    topic=topic,
+                    status="SUPPORTED",
+                    best_score=0.0,
+                    reason=(
+                        "computation capability (needs a calculator tool, not "
+                        "document text)"
+                    ),
+                )
+            )
+            continue
         try:
             ground, verification_failed, topic_debug = _check_topic(
                 topic,
@@ -185,7 +217,11 @@ def check_groundability(
         for topic in requirements.must_answer
         if topic.casefold() not in unsupported
     ]
-    must_refuse = list(requirements.must_refuse)
+    must_refuse = [
+        topic
+        for topic in requirements.must_refuse
+        if not _is_computation_capability(topic)
+    ]
     open_gaps = list(requirements.open_gaps)
     if verifier_unreliable:
         open_gaps = _append_unique(
@@ -748,7 +784,9 @@ def _stemmed_tokens(text: str) -> list[str]:
     for token in _WORD_PATTERN.findall(text.casefold()):
         if token in _TOPIC_STOPWORDS:
             continue
-        if token.endswith("ies") and len(token) > 4:
+        if token.endswith("ares") and len(token) > 4:
+            token = token[:-1]
+        elif token.endswith("ies") and len(token) > 4:
             token = token[:-3] + "y"
         elif token.endswith("ing") and len(token) > 5:
             token = token[:-3]
@@ -815,7 +853,32 @@ def _positive_bm25_scores(
 
 def _topic_keywords(topic: str) -> set[str]:
     """Extract stemmed content words that identify a topic."""
-    return _stemmed_words(topic)
+    generic_words = set().union(
+        *(_stemmed_words(word) for word in _GENERIC_TOPIC_WORDS)
+    )
+    return _stemmed_words(topic) - generic_words
+
+
+def _is_computation_capability(topic: str) -> bool:
+    """Recognize calculation requests that do not depend on document facts."""
+    terms = _stemmed_words(topic)
+    generic_words = set().union(
+        *(_stemmed_words(word) for word in _GENERIC_TOPIC_WORDS)
+    )
+    distinctive_terms = terms - generic_words
+    computation_terms = (
+        _COMPUTATION_TERMS
+        | (terms & generic_words & _COMPUTATION_TERMS)
+    )
+    if not distinctive_terms:
+        return bool(computation_terms)
+    if distinctive_terms.issubset(_COMPUTATION_TERMS):
+        return True
+    return (
+        "total" in distinctive_terms
+        and distinctive_terms - _COMPUTATION_TERMS
+        <= _COMPUTATION_CONTEXT_TERMS
+    )
 
 
 def _topic_keyword_coverage(topic: str, sentence: str) -> float:

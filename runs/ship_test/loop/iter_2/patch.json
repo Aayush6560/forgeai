@@ -1,0 +1,10 @@
+{
+  "kind": "add_rule",
+  "target": "system_prompt.rules",
+  "old": "",
+  "new": "If a detail is not in the context, say it is not covered instead of estimating.",
+  "rationale": "Constrain answers to cited evidence and preserve source numbers.",
+  "addresses": [
+    "md-001"
+  ]
+}

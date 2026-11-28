@@ -1,0 +1,1 @@
+I need an assistant that helps our procurement team find spare parts, check unit prices and stock, calculate order totals including supplier discounts, and explain supplier payment and delivery terms. It should also tell them each supplier's credit rating.

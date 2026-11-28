@@ -761,6 +761,51 @@ def test_unrepresented_documents_receive_title_topics() -> None:
     )
 
 
+def test_final_topics_strip_leading_imperatives_and_deduplicate() -> None:
+    """Final must-answer topics retain subjects, not the brief's action verbs."""
+    brief = Brief(
+        text=(
+            "Find spare parts, check unit prices and stock, calculate order totals, "
+            "explain supplier payment terms, and tell credit rating."
+        )
+    )
+    requirements = intake._postprocess_requirements(
+        Requirements(
+            scope="Spare parts support",
+            audience="Staff",
+            tone="Clear",
+            must_answer=[
+                "find spare parts",
+                "look up spare parts",
+                "spare parts",
+                "check unit prices and stock",
+                "calculate order totals",
+                "explain supplier payment terms",
+                "tell their credit rating",
+            ],
+        ),
+        brief=brief,
+    )
+
+    assert requirements.must_answer.count("spare parts") == 1
+    assert "unit prices and stock" in requirements.must_answer
+    assert "order totals" in requirements.must_answer
+    assert "supplier payment terms" in requirements.must_answer
+    assert "credit rating" in requirements.must_answer
+    assert not any(
+        topic.casefold().startswith(
+            (
+                "find ",
+                "check ",
+                "calculate ",
+                "explain ",
+                "tell ",
+            )
+        )
+        for topic in requirements.must_answer
+    )
+
+
 def test_requirements_markdown_contains_assumptions_section(tmp_path: Path) -> None:
     """Saved Markdown clearly lists assumptions and open gaps."""
     requirements = Requirements(

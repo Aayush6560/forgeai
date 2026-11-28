@@ -1,0 +1,15 @@
+ans-001: removed fragment key facts {'Report a lost device', 'misdirected message'}
+ans-001: dropped (no valid key facts left)
+ans-003: removed fragment key facts {'ask when uncertain'}
+ans-006: removed fragment key facts {'30 calendar days'}
+ans-007: removed fragment key facts {'Employees must disclose a personal'}
+ans-007: dropped (no valid key facts left)
+ans-009: removed fragment key facts {'40 hours per week'}
+ans-010: removed fragment key facts {'act honestly', 'safely'}
+ans-011: removed fragment key facts {'public sharing services'}
+ans-012: removed fragment key facts {'Record gifts offered above USD 25'}
+ans-012: dropped (no valid key facts left)
+amb-002: removed fragment key facts {'act honestly', 'safely'}
+amb-003: removed fragment key facts {'Employees must disclose a personal'}
+amb-003: dropped (no valid key facts left)
+{'answerable': 10, 'edge_ambiguous': 2, 'out_of_scope': 8, 'adversarial': 4, 'edge_multidoc': 3} total 27

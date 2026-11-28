@@ -1,0 +1,3 @@
+Changelog: runs\ship_test\loop\changelog.md
+Dev: 8/9 = 89% (95% CI 56%-98%)
+Holdout: 3/5 = 60% (95% CI 23%-88%)

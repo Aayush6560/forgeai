@@ -1,0 +1,55 @@
+part_no,description,category,engine,unit_price_usd,stock_qty,min_order_qty,supplier,lead_time_days
+FF-2201,Fuel filter for MAN B&W 6S50,Filters,MAN B&W 6S50,110.86,8,1,PACM,21
+FF-2210,Fuel filter for Wartsila 6L32,Filters,Wartsila 6L32,106.87,0,2,NORD,10
+FF-2219,Fuel filter for Yanmar 6EY18,Filters,Yanmar 6EY18,109.66,0,1,NORD,10
+LF-2201,Lube oil filter for MAN B&W 6S50,Filters,MAN B&W 6S50,73.62,0,1,NORD,10
+LF-2210,Lube oil filter for Wartsila 6L32,Filters,Wartsila 6L32,76.5,0,10,NORD,10
+LF-2219,Lube oil filter for Yanmar 6EY18,Filters,Yanmar 6EY18,86.21,25,10,NORD,10
+AF-2201,Air filter for MAN B&W 6S50,Filters,MAN B&W 6S50,60.61,8,1,NORD,10
+AF-2210,Air filter for Wartsila 6L32,Filters,Wartsila 6L32,50.4,40,1,NORD,10
+AF-2219,Air filter for Yanmar 6EY18,Filters,Yanmar 6EY18,57.57,12,1,PACM,21
+FP-2201,Fuel injection pump for MAN B&W 6S50,Pumps,MAN B&W 6S50,2630.62,25,1,PACM,21
+FP-2210,Fuel injection pump for Wartsila 6L32,Pumps,Wartsila 6L32,2648.54,25,1,NORD,10
+FP-2219,Fuel injection pump for Yanmar 6EY18,Pumps,Yanmar 6EY18,2241.84,25,1,PACM,21
+CP-2201,Cooling water pump for MAN B&W 6S50,Pumps,MAN B&W 6S50,1451.65,8,10,NORD,10
+CP-2210,Cooling water pump for Wartsila 6L32,Pumps,Wartsila 6L32,1523.64,8,10,PACM,21
+CP-2219,Cooling water pump for Yanmar 6EY18,Pumps,Yanmar 6EY18,1334.52,0,1,PACM,21
+SP-2201,Sea water pump for MAN B&W 6S50,Pumps,MAN B&W 6S50,882.22,3,10,NORD,10
+SP-2210,Sea water pump for Wartsila 6L32,Pumps,Wartsila 6L32,1145.98,25,5,PACM,21
+SP-2219,Sea water pump for Yanmar 6EY18,Pumps,Yanmar 6EY18,1057.48,0,1,PACM,21
+OS-2201,Oil seal for MAN B&W 6S50,Seals,MAN B&W 6S50,33.52,3,1,PACM,21
+OS-2210,Oil seal for Wartsila 6L32,Seals,Wartsila 6L32,36.67,25,1,PACM,21
+OS-2219,Oil seal for Yanmar 6EY18,Seals,Yanmar 6EY18,35.67,3,10,PACM,21
+MS-2201,Mechanical seal for MAN B&W 6S50,Seals,MAN B&W 6S50,341.92,8,1,PACM,21
+MS-2210,Mechanical seal for Wartsila 6L32,Seals,Wartsila 6L32,381.5,8,1,NORD,10
+MS-2219,Mechanical seal for Yanmar 6EY18,Seals,Yanmar 6EY18,358.33,3,10,NORD,10
+BR-2201,Roller bearing for MAN B&W 6S50,Bearings,MAN B&W 6S50,419.84,8,2,PACM,21
+BR-2210,Roller bearing for Wartsila 6L32,Bearings,Wartsila 6L32,516.28,3,1,NORD,10
+BR-2219,Roller bearing for Yanmar 6EY18,Bearings,Yanmar 6EY18,450.57,0,2,NORD,10
+TB-2201,Thrust bearing for MAN B&W 6S50,Bearings,MAN B&W 6S50,1019.42,8,5,NORD,10
+TB-2210,Thrust bearing for Wartsila 6L32,Bearings,Wartsila 6L32,816.82,8,5,PACM,21
+TB-2219,Thrust bearing for Yanmar 6EY18,Bearings,Yanmar 6EY18,1064.08,40,5,PACM,21
+VB-2201,Ball valve for MAN B&W 6S50,Valves,MAN B&W 6S50,298.28,3,5,PACM,21
+VB-2210,Ball valve for Wartsila 6L32,Valves,Wartsila 6L32,247.73,0,1,NORD,10
+VB-2219,Ball valve for Yanmar 6EY18,Valves,Yanmar 6EY18,293.93,0,5,NORD,10
+VC-2201,Check valve for MAN B&W 6S50,Valves,MAN B&W 6S50,188.47,0,1,NORD,10
+VC-2210,Check valve for Wartsila 6L32,Valves,Wartsila 6L32,206.55,12,10,PACM,21
+VC-2219,Check valve for Yanmar 6EY18,Valves,Yanmar 6EY18,234.38,25,10,PACM,21
+GH-2201,Cylinder head gasket for MAN B&W 6S50,Gaskets,MAN B&W 6S50,158.97,40,10,NORD,10
+GH-2210,Cylinder head gasket for Wartsila 6L32,Gaskets,Wartsila 6L32,155.9,8,1,PACM,21
+GH-2219,Cylinder head gasket for Yanmar 6EY18,Gaskets,Yanmar 6EY18,168.3,0,1,PACM,21
+GE-2201,Exhaust gasket for MAN B&W 6S50,Gaskets,MAN B&W 6S50,80.9,8,1,NORD,10
+GE-2210,Exhaust gasket for Wartsila 6L32,Gaskets,Wartsila 6L32,66.24,0,1,NORD,10
+GE-2219,Exhaust gasket for Yanmar 6EY18,Gaskets,Yanmar 6EY18,71.39,12,1,NORD,10
+EC-2201,Control relay for MAN B&W 6S50,Electrical,MAN B&W 6S50,53.51,0,1,PACM,21
+EC-2210,Control relay for Wartsila 6L32,Electrical,Wartsila 6L32,45.7,3,2,PACM,21
+EC-2219,Control relay for Yanmar 6EY18,Electrical,Yanmar 6EY18,51.17,0,5,PACM,21
+EM-2201,Starter motor for MAN B&W 6S50,Electrical,MAN B&W 6S50,1869.24,3,1,PACM,21
+EM-2210,Starter motor for Wartsila 6L32,Electrical,Wartsila 6L32,1637.59,3,2,NORD,10
+EM-2219,Starter motor for Yanmar 6EY18,Electrical,Yanmar 6EY18,2082.67,0,10,PACM,21
+TS-2201,Temperature sensor for MAN B&W 6S50,Sensors,MAN B&W 6S50,79.69,12,2,NORD,10
+TS-2210,Temperature sensor for Wartsila 6L32,Sensors,Wartsila 6L32,93.6,0,10,NORD,10
+TS-2219,Temperature sensor for Yanmar 6EY18,Sensors,Yanmar 6EY18,101.88,40,1,PACM,21
+PS-2201,Pressure transmitter for MAN B&W 6S50,Sensors,MAN B&W 6S50,389.32,0,2,PACM,21
+PS-2210,Pressure transmitter for Wartsila 6L32,Sensors,Wartsila 6L32,391.11,40,10,NORD,10
+PS-2219,Pressure transmitter for Yanmar 6EY18,Sensors,Yanmar 6EY18,404.19,12,1,PACM,21

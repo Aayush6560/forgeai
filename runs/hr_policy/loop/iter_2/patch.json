@@ -1,0 +1,11 @@
+{
+  "kind": "add_rule",
+  "target": "system_prompt.rules",
+  "old": "",
+  "new": "Include every specific number, limit and deadline the context gives for the question.",
+  "rationale": "Use the deterministic fallback after rejecting the generated rule.",
+  "addresses": [
+    "ans-003",
+    "md-001"
+  ]
+}

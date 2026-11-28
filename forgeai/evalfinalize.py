@@ -1,8 +1,10 @@
-"""Post-process an evalset: drop fragment key facts, add deterministic multi-document cases."""
+"""Post-process an evalset: drop fragment key facts, add deterministic multi-document and CSV cases."""
 import argparse
+import csv
 import json
 import random
 import re
+from pathlib import Path
 
 from forgeai.schemas import EvalCase, load_jsonl, save_jsonl
 
@@ -18,6 +20,8 @@ def _source_sentence(case: EvalCase) -> str:
 
 
 def is_fragment(fact: str, sentence: str) -> bool:
+    if re.search(r"\d", fact) and re.findall(r"[A-Za-z0-9']+", fact)[-1].lower() not in FUNCTION_WORDS:
+        return False
     words = re.findall(r"[A-Za-z0-9']+", fact)
     if not words or words[-1].lower() in FUNCTION_WORDS or words[0].lower() in FUNCTION_WORDS - {"the"}:
         return True
@@ -79,9 +83,60 @@ def add_multidoc(cases: list[EvalCase], target: int, seed: int) -> list[EvalCase
     return cases + new
 
 
-def finalize(cases: list[EvalCase], seed: int = 42, multidoc_target: int = 3):
+def _find(cols, *keys):
+    for c in cols:
+        if any(k in c.lower() for k in keys):
+            return c
+    return None
+
+
+def add_csv_cases(cases: list[EvalCase], docs: str, seed: int = 42, n_lookup: int = 4, n_calc: int = 3):
+    """Build lookup and calculation questions straight from CSV rows (exact, verifiable key facts)."""
+    cases = [c for c in cases if not c.id.startswith("csv-")]
+    rng = random.Random(seed)
+    new: list[EvalCase] = []
+    for f in sorted(Path(docs).rglob("*.csv")):
+        with f.open(encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        if not rows:
+            continue
+        cols = list(rows[0])
+        idc, pc = _find(cols, "part", "sku", "code", "id"), _find(cols, "price", "cost")
+        sc, lc = _find(cols, "stock", "qty", "quantity"), _find(cols, "lead")
+        if not idc:
+            continue
+        makers = []
+        if pc:
+            makers.append(lambda r: (f"What is the unit price of part {r[idc]}?", [r[pc]]))
+        if sc:
+            makers.append(lambda r: (f"How many units of part {r[idc]} are in stock?", [r[sc]]))
+        if lc:
+            makers.append(lambda r: (f"What is the lead time in days for part {r[idc]}?", [r[lc]]))
+        order = list(range(len(rows)))
+        rng.shuffle(order)
+        picks = [(i, makers[k % len(makers)](rows[i])) for k, i in enumerate(order[:n_lookup])] if makers else []
+        if pc:
+            for i in order[n_lookup:n_lookup + n_calc]:
+                qty = rng.choice([3, 5, 12, 20])
+                total = round(float(rows[i][pc]) * qty, 2)
+                picks.append((i, (f"What is the total price of {qty} units of part {rows[i][idc]} at the catalogue unit price?",
+                                  [f"{total:.2f}"])))
+        for i, (q, facts) in picks:
+            n = len(new)
+            new.append(EvalCase(
+                id=f"csv-{n + 1:03d}", type="answerable", question=q, gold_chunk_ids=[f"{f.name}#{i + 1}"],
+                gold_docs=[f.name], key_facts=facts, must_refuse=False, split="holdout" if n % 3 == 2 else "dev",
+                provenance=f"deterministic from {f.name} row {i + 1}"))
+    return cases + new
+
+
+def finalize(cases: list[EvalCase], seed: int = 42, multidoc_target: int = 3, docs: str | None = None):
     cases, log = clean_key_facts(cases)
     cases = add_multidoc(cases, multidoc_target, seed)
+    if docs:
+        before = len(cases)
+        cases = add_csv_cases(cases, docs, seed)
+        log.append(f"added {len(cases) - before} deterministic CSV cases")
     return cases, log
 
 
@@ -89,8 +144,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--evalset", required=True)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--docs", default=None)
     a = ap.parse_args()
-    cases, log = finalize(load_jsonl(a.evalset, EvalCase), a.seed)
+    cases, log = finalize(load_jsonl(a.evalset, EvalCase), a.seed, docs=a.docs)
     save_jsonl(a.evalset, cases)
     for line in log:
         print(line)

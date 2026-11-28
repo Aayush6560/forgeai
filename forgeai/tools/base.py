@@ -1,4 +1,4 @@
-"""Typed base classes and manifests shared by registered tools."""
+﻿"""Typed base classes and manifests shared by registered tools."""
 
 import logging
 from abc import ABC, abstractmethod
@@ -37,7 +37,7 @@ class Tool(ABC, Generic[ArgsT]):
         """Validate arguments and return tool output or a readable error."""
         try:
             data = args.model_dump() if isinstance(args, BaseModel) else args
-            parsed = self.args_schema.model_validate(data)
+            parsed = self.args_schema.model_validate({k: v for k, v in (data or {}).items() if v is not None})
             return self._run(parsed)
         except Exception as error:
             logger.exception("Tool %s failed", self.name)
@@ -57,3 +57,4 @@ class Tool(ABC, Generic[ArgsT]):
             requires=self.requires,
             args=self.args_schema.model_json_schema(),
         )
+

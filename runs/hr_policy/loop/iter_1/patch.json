@@ -1,0 +1,11 @@
+{
+  "kind": "add_rule",
+  "target": "system_prompt.rules",
+  "old": "",
+  "new": "Ensure all evaluations are conducted in a timely and accurate manner to prevent failures.",
+  "rationale": "Address judge failures with one concise, non-duplicative answer rule.",
+  "addresses": [
+    "ans-003",
+    "md-001"
+  ]
+}

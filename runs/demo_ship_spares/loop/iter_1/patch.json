@@ -1,0 +1,13 @@
+{
+  "kind": "add_rule",
+  "target": "system_prompt.rules",
+  "old": "",
+  "new": "State only facts that appear in the cited context and copy numbers exactly.",
+  "rationale": "Constrain answers to cited evidence and preserve source numbers.",
+  "addresses": [
+    "ans-001",
+    "amb-001",
+    "md-001",
+    "md-002"
+  ]
+}

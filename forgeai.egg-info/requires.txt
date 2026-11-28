@@ -1,0 +1,15 @@
+pydantic>=2
+pyyaml
+typer
+rich
+httpx
+rank_bm25
+numpy
+pypdf
+python-docx
+reportlab
+pandas
+fastapi
+uvicorn
+pytest
+pytest-asyncio

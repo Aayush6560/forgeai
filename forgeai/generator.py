@@ -133,6 +133,24 @@ _CALCULATION_PATTERN = re.compile(
     r"divide|difference|ratio)\b",
     re.IGNORECASE,
 )
+_TOOL_TRIGGER_PHRASES = {
+    "csv_lookup": (
+        "price", "prices", "stock", "catalogue", "catalog", "part", "parts",
+        "inventory", "lookup", "sku", "spare", "spares",
+    ),
+    "calculator": (
+        "calculate", "total", "totals", "sum", "discount", "discounts",
+        "cost", "percentage", "convert", "average", "how much",
+    ),
+    "current_date": (
+        "today", "deadline", "due date", "expiry", "how long until",
+        "this month", "this year",
+    ),
+    "http_api": (
+        "weather", "forecast", "temperature", "exchange rate", "live",
+        "real-time",
+    ),
+}
 _AUDIENCE_CUT_MARKER = re.compile(
     r"\s+(?:seeking|who|that|looking)\b|,",
     re.IGNORECASE,
@@ -638,7 +656,7 @@ def _select_tools(
     inventory: list[DocInventoryItem],
     llm: LLM,
 ) -> tuple[list[ToolSpec], list[ToolSpec]]:
-    """Apply deterministic evidence and LLM-backed necessity gates to all tools."""
+    """Apply evidence gates, deterministic triggers, and limited optional vetoes."""
     attached: list[ToolSpec] = []
     rejected: list[ToolSpec] = []
     requirement_sources = _requirement_sources(requirements)
@@ -660,29 +678,63 @@ def _select_tools(
             logger.info("Rejected tool %s: %s", manifest.name, evidence_reason)
             continue
 
-        necessity, necessity_error = _check_tool_necessity(
-            brief,
-            requirements,
-            manifest,
-            llm,
-            requirement_sources,
+        matched_phrase = _matched_tool_trigger(
+            manifest.name,
+            [brief.text, *requirement_sources],
         )
-        if necessity is None:
-            reason = f"Rejected by necessity gate: {necessity_error}"
+        if matched_phrase is None:
+            reason = "Rejected by necessity gate: no supported trigger phrase matched."
             rejected.append(ToolSpec(name=manifest.name, why=reason))
             logger.info("Rejected tool %s: %s", manifest.name, reason)
             continue
 
-        quote, rationale = necessity
+        if manifest.name in {"current_date", "http_api"}:
+            necessity, necessity_error = _check_tool_necessity(
+                brief,
+                requirements,
+                manifest,
+                llm,
+                requirement_sources,
+            )
+            if necessity is None and necessity_error.startswith("LLM veto:"):
+                reason = f"Rejected by optional LLM veto: {necessity_error[9:].strip()}"
+                rejected.append(ToolSpec(name=manifest.name, why=reason))
+                logger.info("Rejected tool %s: %s", manifest.name, reason)
+                continue
+            if necessity is None and necessity_error:
+                logger.info(
+                    "Optional necessity check did not veto %s: %s",
+                    manifest.name,
+                    necessity_error,
+                )
+
         attached.append(
             ToolSpec(
                 name=manifest.name,
-                why=f"Required by {quote!r}: {rationale}",
+                why=f'Matched "{matched_phrase}" in the brief',
             )
         )
-        logger.info("Attached tool %s for %s", manifest.name, quote)
+        logger.info("Attached tool %s for trigger %s", manifest.name, matched_phrase)
 
     return attached, rejected
+
+
+def _matched_tool_trigger(tool_name: str, sources: list[str]) -> str | None:
+    """Return the earliest exact trigger phrase found in brief or requirements."""
+    phrases = _TOOL_TRIGGER_PHRASES.get(tool_name, ())
+    for source in sources:
+        matches: list[tuple[int, int, str]] = []
+        for phrase in phrases:
+            pattern = re.compile(
+                rf"(?<![A-Za-z0-9]){re.escape(phrase)}(?![A-Za-z0-9])",
+                re.IGNORECASE,
+            )
+            match = pattern.search(source)
+            if match:
+                matches.append((match.start(), -len(phrase), match.group(0)))
+        if matches:
+            return min(matches)[2]
+    return None
 
 
 def _evidence_gate(
@@ -752,7 +804,7 @@ def _check_tool_necessity(
 
     quote = " ".join(response.requirement_quote.split())
     if not response.necessary:
-        return None, response.rationale.strip() or "The tool is not necessary."
+        return None, f"LLM veto: {response.rationale.strip() or 'The tool is not necessary.'}"
     if not quote or not any(
         _quote_in_source(quote, source)
         for source in [brief.text, *requirement_sources]

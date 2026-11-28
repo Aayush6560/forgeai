@@ -1,0 +1,10 @@
+{
+  "kind": "set_retrieval",
+  "target": "retrieval.min_score",
+  "old": "0.5",
+  "new": "0.55",
+  "rationale": "Raise the retrieval threshold to reduce unsupported answer attempts.",
+  "addresses": [
+    "md-001"
+  ]
+}

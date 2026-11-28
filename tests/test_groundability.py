@@ -232,6 +232,52 @@ def test_absent_one_word_topic_is_unsupported_even_with_high_relevance() -> None
     assert updated.must_refuse == ["bonus"]
 
 
+def test_filename_heading_and_csv_columns_count_as_corpus_vocabulary() -> None:
+    """Source labels keep terms found outside the extracted chunk body in scope."""
+    catalog = make_chunk(
+        "item: SP-1; unit_price: 10; quantity: 4",
+        "spares_catalogue.csv#1",
+    )
+    catalog.doc = "spares_catalogue.csv"
+    catalog.metadata = {
+        "type": "csv",
+        "columns": "Part Number, Description, Unit Price, Stock",
+    }
+    terms = make_chunk(
+        "General conditions apply to all suppliers.",
+        "supplier_terms.pdf#1",
+    )
+    terms.doc = "supplier_terms.pdf"
+    terms.metadata = {
+        "type": "pdf",
+        "heading": "Supplier Payment and Delivery Terms",
+    }
+    chunks = [catalog, terms]
+
+    grounds, updated = check_groundability(
+        make_requirements(
+            "credit rating",
+            "order totals",
+            "spare parts",
+            "supplier payment terms",
+        ),
+        make_index(chunks, [0.2, 0.2]),
+        chunks,
+        GroundFakeLLM(_always_no),
+    )
+
+    by_topic = {ground.topic: ground for ground in grounds}
+    assert by_topic["credit rating"].status == "UNSUPPORTED"
+    assert by_topic["order totals"].status == "SUPPORTED"
+    assert by_topic["order totals"].reason == (
+        "computation capability (needs a calculator tool, not document text)"
+    )
+    assert by_topic["spare parts"].status != "UNSUPPORTED"
+    assert by_topic["supplier payment terms"].status != "UNSUPPORTED"
+    assert "order totals" not in updated.must_refuse
+    assert "credit rating" in updated.must_refuse
+
+
 def test_corpus_keyword_guard_prevents_refusal_and_logs_error(
     monkeypatch,
     caplog,

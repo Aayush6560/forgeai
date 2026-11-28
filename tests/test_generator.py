@@ -160,8 +160,78 @@ def test_csv_and_calculator_requirements_attach_only_necessary_tools() -> None:
     assert agent.retrieval.top_k == 5
 
 
-def test_unverifiable_necessity_quote_rejects_tool() -> None:
-    """A necessity claim without an exact source quote is rejected."""
+def test_ship_spares_triggers_attach_csv_and_calculator_deterministically() -> None:
+    """A ship-spares brief selects tools by exact trigger phrases, not LLM advice."""
+    brief = Brief(
+        text=(
+            "Find spare parts, check unit prices and stock, calculate order totals "
+            "including supplier discounts, explain supplier payment and delivery "
+            "terms; tell their credit rating."
+        )
+    )
+    requirements = make_requirements(
+        [
+            "spare parts",
+            "unit prices and stock",
+            "order totals",
+            "supplier payment terms",
+            "delivery terms",
+            "credit rating",
+        ],
+        scope=brief.text,
+    )
+    inventory = [
+        DocInventoryItem(
+            path="spares_catalogue.csv",
+            type="csv",
+            n_chars=200,
+            summary="Spare part descriptions, unit prices, and stock.",
+        ),
+        DocInventoryItem(
+            path="supplier_terms.pdf",
+            type="pdf",
+            n_chars=500,
+            headings=["Supplier Payment and Delivery Terms"],
+            summary="Supplier payment and delivery conditions.",
+        ),
+        DocInventoryItem(
+            path="spares_guide.pdf",
+            type="pdf",
+            n_chars=400,
+            headings=["Spare Parts"],
+            summary="Spare part ordering guide.",
+        ),
+    ]
+    llm = FakeLLM(section_responses())
+
+    agent = generate_agent(
+        brief,
+        requirements,
+        [],
+        inventory,
+        "data/spares",
+        llm,
+    )
+
+    assert [tool.name for tool in agent.tools] == ["csv_lookup", "calculator"]
+    assert agent.tools[0].why == 'Matched "spare" in the brief'
+    assert agent.tools[1].why == 'Matched "calculate" in the brief'
+    assert {tool.name for tool in agent.rejected_tools} == {
+        "current_date",
+        "http_api",
+    }
+    assert all(
+        "Rejected by evidence gate" in tool.why
+        for tool in agent.rejected_tools
+    )
+    assert all(
+        getattr(call.get("schema"), "__name__", "") != "_ToolNecessity"
+        for call in llm.calls
+    )
+
+
+def test_csv_and_calculator_necessity_does_not_depend_on_llm_quote() -> None:
+    """A bad necessity quote cannot veto deterministic CSV/calculator triggers."""
     responses = [
         *section_responses(),
         {
@@ -186,18 +256,23 @@ def test_unverifiable_necessity_quote_rejects_tool() -> None:
         )
     ]
 
+    llm = FakeLLM(responses)
     agent = generate_agent(
         brief,
         requirements,
         [],
         inventory,
         "data",
-        FakeLLM(responses),
+        llm,
     )
 
-    assert agent.tools == []
-    csv_result = next(tool for tool in agent.rejected_tools if tool.name == "csv_lookup")
-    assert "did not quote text found" in csv_result.why
+    assert [tool.name for tool in agent.tools] == ["csv_lookup", "calculator"]
+    assert agent.tools[0].why == 'Matched "spare" in the brief'
+    assert agent.tools[1].why == 'Matched "total" in the brief'
+    assert all(
+        getattr(call.get("schema"), "__name__", "") != "_ToolNecessity"
+        for call in llm.calls
+    )
 
 
 def test_llm_failure_still_returns_valid_agent_and_save_yaml(tmp_path: Path) -> None:

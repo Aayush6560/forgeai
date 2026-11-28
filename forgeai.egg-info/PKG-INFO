@@ -1,0 +1,45 @@
+Metadata-Version: 2.4
+Name: forgeai
+Version: 0.1.0
+Summary: A modular LLM pipeline toolkit
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: pydantic>=2
+Requires-Dist: pyyaml
+Requires-Dist: typer
+Requires-Dist: rich
+Requires-Dist: httpx
+Requires-Dist: rank_bm25
+Requires-Dist: numpy
+Requires-Dist: pypdf
+Requires-Dist: python-docx
+Requires-Dist: reportlab
+Requires-Dist: pandas
+Requires-Dist: fastapi
+Requires-Dist: uvicorn
+Requires-Dist: pytest
+Requires-Dist: pytest-asyncio
+
+# forgeai
+
+A modular Python toolkit for building LLM-powered pipelines.
+
+## Requirements
+
+- Python 3.11
+
+## Setup
+
+Install the project and its dependencies with:
+
+```powershell
+python -m pip install -e .
+```
+
+## Development
+
+Run the test suite with:
+
+```powershell
+python -m pytest
+```

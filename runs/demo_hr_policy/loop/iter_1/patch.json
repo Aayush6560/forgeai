@@ -1,0 +1,10 @@
+{
+  "kind": "add_rule",
+  "target": "system_prompt.rules",
+  "old": "",
+  "new": "Answer every part of the question, and include each specific number, limit, deadline and condition the context states.",
+  "rationale": "Address judge failures with one concise, non-duplicative answer rule.",
+  "addresses": [
+    "ans-003"
+  ]
+}

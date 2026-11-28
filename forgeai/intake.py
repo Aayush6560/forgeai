@@ -120,6 +120,12 @@ _BRIEF_COVERAGE_GENERIC_TERMS = _GENERIC_DOCUMENT_TERMS | {
     "staff", "tell", "tells", "they", "what", "will", "hr", "human",
     "question", "questions",
 }
+_TOPIC_IMPERATIVE_PREFIX = re.compile(
+    r"^(?:look\s+up|find|check|calculate|compute|explain|tell|give|show|list|"
+    r"get|answer|help|provide|understand|see|know|identify|estimate)"
+    r"(?=\b)(?:\s+|[,;:]\s*|$)",
+    re.IGNORECASE,
+)
 _BRIEF_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 _BRIEF_CLAUSE_SPLIT = re.compile(
     r"\s+and\s+also\s+|\s*,\s*including\s+|\s+also\s+|;",
@@ -1090,6 +1096,14 @@ def _postprocess_requirements(
         inventory or [],
     )
     logger.info("Intake topics after merge: %s", must_answer)
+    must_answer = _deduplicate_topics(
+        [
+            normalized
+            for topic in must_answer
+            if (normalized := _strip_leading_topic_imperatives(topic))
+        ]
+    )
+    logger.info("Intake topics after normalization: %s", must_answer)
 
     must_refuse = [
         item
@@ -1129,6 +1143,22 @@ def _postprocess_requirements(
             "open_gaps": open_gaps,
         }
     )
+
+
+def _strip_leading_topic_imperatives(topic: str) -> str:
+    """Remove leading action verbs while preserving the requested subject."""
+    normalized = topic.strip()
+    while True:
+        stripped, count = _TOPIC_IMPERATIVE_PREFIX.subn("", normalized, count=1)
+        if not count:
+            normalized = re.sub(
+                r"^(?:their|our|my|your|his|her)\s+",
+                "",
+                normalized,
+                flags=re.IGNORECASE,
+            )
+            return normalized.strip(" \t,;:-")
+        normalized = stripped.strip(" \t,;:-")
 
 
 def _supported_refusals(

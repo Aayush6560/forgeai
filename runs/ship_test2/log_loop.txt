@@ -1,0 +1,36 @@
+Tool csv_lookup failed
+Traceback (most recent call last):
+  File "C:\Users\sinha\forgeai\forgeai\tools\base.py", line 40, in run
+    parsed = self.args_schema.model_validate(data)
+  File "C:\Users\sinha\forgeai\.venv\Lib\site-packages\pydantic\main.py", line 792, in model_validate
+    return cls.__pydantic_validator__.validate_python(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        obj,
+        ^^^^
+    ...<5 lines>...
+        by_name=by_name,
+        ^^^^^^^^^^^^^^^^
+    )
+    ^
+pydantic_core._pydantic_core.ValidationError: 1 validation error for CsvLookupArgs
+limit
+  Input should be a valid integer [type=int_type, input_value=None, input_type=NoneType]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_type
+Tool csv_lookup failed
+Traceback (most recent call last):
+  File "C:\Users\sinha\forgeai\forgeai\tools\base.py", line 40, in run
+    parsed = self.args_schema.model_validate(data)
+  File "C:\Users\sinha\forgeai\.venv\Lib\site-packages\pydantic\main.py", line 792, in model_validate
+    return cls.__pydantic_validator__.validate_python(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        obj,
+        ^^^^
+    ...<5 lines>...
+        by_name=by_name,
+        ^^^^^^^^^^^^^^^^
+    )
+    ^
+pydantic_core._pydantic_core.ValidationError: 1 validation error for CsvLookupArgs
+limit
+  Input should be a valid integer [type=int_type, input_value=None, input_type=NoneType]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_type
